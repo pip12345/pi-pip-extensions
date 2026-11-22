@@ -15,6 +15,10 @@ The package always sets a `1,050,000` token context window when any of these mod
 - `gpt-6-sol`
 - `gpt-6-luna`
 - `gpt-6.1-sol`
+- `gpt-6.2-sol`
+- `gpt-6.2-astra`
+
+Pi 1.5.2's native catalog does not include `gpt-6.2-sol` or `gpt-6.2-astra` yet. Until it does, define them as `openai-codex` models in `~/.pi/agent/models.json` so they can be selected. This package then applies long context and Fast mode to them like the other supported models.
 
 OpenAI documents [GPT-6.1 Sol's 1,050,000-token context window](https://developers.openai.com/api/docs/models/gpt-6.1-sol). The model is supplied by Pi's native catalog; this package enables its long context when active.
 
@@ -37,7 +41,7 @@ When enabled, recognized OpenAI or Codex Responses requests receive:
 { "service_tier": "priority" }
 ```
 
-GPT-6.1 Sol supports Fast mode alongside the existing supported models, as documented in [Codex speed](https://developers.openai.com/codex/speed). This enables standard Fast mode, not Ultrafast.
+GPT-6.1 Sol, GPT-6.2 Sol, and GPT-6.2 Astra support Fast mode alongside the existing supported models, as documented in [Codex speed](https://developers.openai.com/codex/speed). This enables standard Fast mode, not Ultrafast.
 
 OpenAI documents `priority` and `fast` as equivalent Fast mode request values for supported API models. It increases speed by using more credits or higher-priced API processing. Availability and billing depend on the account, model, and authentication method.
 

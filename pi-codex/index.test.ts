@@ -48,7 +48,11 @@ describe("OpenAI long context", () => {
     for (const id of longContextIds) {
       expect(applyLongContextWindow({ id, provider, contextWindow: 272_000 }).contextWindow).toBe(LONG_CONTEXT_WINDOW);
     }
-    for (const id of ["gpt-5.5", "gpt-6.2-sol"]) {
+    // Not yet in Pi's native catalog, so only the pure override is checked.
+    for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+      expect(applyLongContextWindow({ id, provider, contextWindow: 272_000 }).contextWindow).toBe(LONG_CONTEXT_WINDOW);
+    }
+    for (const id of ["gpt-5.5", "gpt-6.2-luna"]) {
       const model = { id, provider, contextWindow: 272_000 };
       expect(applyLongContextWindow(model)).toBe(model);
     }
@@ -77,10 +81,10 @@ describe("OpenAI long context", () => {
 
 describe("Fast capability", () => {
   it.each([codexModel, openaiModel])("accepts documented models on $provider", (model) => {
-    for (const id of ["gpt-5.4-new-catalog-variant", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol"]) {
+    for (const id of ["gpt-5.4-new-catalog-variant", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"]) {
       expect(isFastCapableOpenAIModel({ ...model, id })).toBe(true);
     }
-    for (const id of ["gpt-6.2-sol", "gpt-6-unknown", "gpt-5.3-codex-spark", "gpt-5.2-codex"]) {
+    for (const id of ["gpt-6.2-luna", "gpt-6-unknown", "gpt-5.3-codex-spark", "gpt-5.2-codex"]) {
       expect(isFastCapableOpenAIModel({ ...model, id })).toBe(false);
     }
   });
