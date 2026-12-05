@@ -155,6 +155,12 @@ interface SubagentUsageSnapshot {
   usage: Tokens;
 }
 
+// pi-subagents tools. Their results report each finished child turn's usage in the native usage field.
+const SUBAGENT_TOOLS = new Set(["subagent", "subagent_message", "subagent_status"]);
+
+// Earlier pi-subagents versions reported only the run's cumulative usage in details.run of a
+// `subagent` result. Current results also carry details.run.usage for display, but report billing
+// natively, so reading the other subagent tools here would count their usage twice.
 function subagentUsagesFromToolResult(msg: any): SubagentUsageSnapshot[] {
   if (msg?.role !== "toolResult" || msg?.toolName !== "subagent") return [];
   const out: SubagentUsageSnapshot[] = [];
@@ -238,7 +244,7 @@ function buildSessionRows(ctx: any): SessionRow[] {
       if (standard?.kind === "tool") {
         const row = ensureCurrent(entry);
         addTokens(row, standard.usage);
-        if (msg.toolName === "subagent") {
+        if (SUBAGENT_TOOLS.has(msg.toolName)) {
           addTokens(row.subagents, standard.usage);
           row.subagentCount += 1;
         } else {
@@ -248,7 +254,7 @@ function buildSessionRows(ctx: any): SessionRow[] {
         continue;
       }
 
-      // Pre-0.81 subagent results stored cumulative child usage in details.
+      // Earlier subagent results without native usage carry cumulative child usage in details.
       const usages = subagentUsagesFromToolResult(msg);
       if (!usages.length) continue;
       const row = ensureCurrent(entry);

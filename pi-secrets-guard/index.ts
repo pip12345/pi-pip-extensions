@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerSettingsSection, setPromptInstructions, setting, settingsFor, type ScopedSettings } from "../pip-common/index.ts";
@@ -140,7 +140,7 @@ function stripLeadingSlash(path: string): string {
 
 function pathForRoot(root: string, absolutePath: string): string | undefined {
   const rel = relative(root, absolutePath);
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
   return normalizePath(rel);
 }
 
@@ -264,21 +264,53 @@ export function matchIgnoreRules(relativePath: string, rules: readonly IgnoreRul
   return blocked ? matched : undefined;
 }
 
-async function secretignoreRules(cwd: string): Promise<IgnoreRule[]> {
-  const root = await projectRootFor(cwd);
+type GuardMatcher = (absolutePath: string) => Promise<GuardMatch | undefined>;
+
+async function readSecretignore(directory: string, withinRoot?: string): Promise<IgnoreRule[]> {
   try {
-    const content = await readFile(join(root, SECRETIGNORE_FILE), "utf8");
-    return parseIgnoreRules(content);
+    let file = join(directory, SECRETIGNORE_FILE);
+    if (withinRoot) {
+      file = await realpath(file);
+      if (!pathForRoot(withinRoot, file)) return [];
+    }
+    return parseIgnoreRules(await readFile(file, "utf8"));
   } catch {
     return [];
   }
 }
 
+async function createSecretignoreMatcher(root: string): Promise<GuardMatcher> {
+  const canonicalRoot = await realpath(root).catch(() => root);
+  const rulesByDirectory = new Map<string, Promise<IgnoreRule[]>>();
+
+  return async (absolutePath) => {
+    const target = resolve(absolutePath);
+    const projectRoot = pathForRoot(root, target) ? root : canonicalRoot;
+    if (!pathForRoot(projectRoot, target)) return undefined;
+
+    let parent = projectRoot;
+    const directories = [parent];
+    for (const segment of relative(projectRoot, target).split(sep).slice(0, -1)) {
+      parent = join(parent, segment);
+      directories.push(parent);
+    }
+    // Check parent policies first so a nested rule cannot reopen a blocked path.
+    for (const directory of directories) {
+      let rules = rulesByDirectory.get(directory);
+      if (!rules) {
+        rules = readSecretignore(directory, directory === projectRoot ? undefined : canonicalRoot);
+        rulesByDirectory.set(directory, rules);
+      }
+      const match = matchIgnoreRules(normalizePath(relative(directory, target)), await rules);
+      if (match) return { absolutePath, source: ".secretignore", pattern: match.pattern };
+    }
+    return undefined;
+  };
+}
+
 function projectRulesAllowed(ctx: any): boolean {
   return ctx?.isProjectTrusted?.() === true;
 }
-
-type GuardMatcher = (absolutePath: string) => Promise<GuardMatch | undefined>;
 
 async function createGuardMatcher(ctx: any, settings: ScopedSettings): Promise<GuardMatcher> {
   const cwd = ctx?.cwd ?? process.cwd();
@@ -286,7 +318,7 @@ async function createGuardMatcher(ctx: any, settings: ScopedSettings): Promise<G
   const protectCommon = settings.get("protectCommonSecrets", true);
   const protectSecretignore = settings.get("protectSecretignore", true) && projectRulesAllowed(ctx);
   const protectGitignore = settings.get("protectGitignore", false);
-  const projectRules = protectSecretignore ? await secretignoreRules(cwd) : [];
+  const matchSecretignore = protectSecretignore ? await createSecretignoreMatcher(root) : undefined;
 
   return async (absolutePath: string) => {
     if (protectCommon) {
@@ -299,13 +331,8 @@ async function createGuardMatcher(ctx: any, settings: ScopedSettings): Promise<G
       }
     }
 
-    if (projectRules.length) {
-      const relativePath = pathForRoot(root, absolutePath);
-      if (relativePath) {
-        const match = matchIgnoreRules(relativePath, projectRules);
-        if (match) return { absolutePath, source: ".secretignore", pattern: match.pattern };
-      }
-    }
+    const projectMatch = await matchSecretignore?.(absolutePath);
+    if (projectMatch) return projectMatch;
 
     if (protectGitignore && (await isGitIgnored(cwd, absolutePath))) return { absolutePath, source: ".gitignore" };
     return undefined;
@@ -399,18 +426,15 @@ async function pathCandidates(cwd: string, rawPath: unknown, forWrite: boolean):
   return [...new Set([lexical, canonical])];
 }
 
-async function blockedGuardedPath(ctx: any, rawPath: unknown, settings: ScopedSettings, forWrite = false, matcher?: GuardMatcher): Promise<GuardMatch | undefined> {
-  const cwd = ctx?.cwd ?? process.cwd();
-  const match = matcher ?? await createGuardMatcher(ctx, settings);
+async function blockedGuardedPath(cwd: string, rawPath: unknown, matcher: GuardMatcher, forWrite = false): Promise<GuardMatch | undefined> {
   for (const candidate of await pathCandidates(cwd, rawPath, forWrite)) {
-    const blocked = await match(candidate);
+    const blocked = await matcher(candidate);
     if (blocked) return blocked;
   }
   return undefined;
 }
 
-async function guardedDescendantMatch(ctx: any, rawRoot: unknown, recursive: boolean, matcher: GuardMatcher, settings: ScopedSettings): Promise<GuardMatch | undefined> {
-  const cwd = ctx?.cwd ?? process.cwd();
+async function guardedDescendantMatch(cwd: string, rawRoot: unknown, recursive: boolean, matcher: GuardMatcher): Promise<GuardMatch | undefined> {
   const [root] = await pathCandidates(cwd, rawRoot ?? ".", false);
   if (!root) return undefined;
   try {
@@ -440,7 +464,7 @@ async function guardedDescendantMatch(ctx: any, rawRoot: unknown, recursive: boo
     }
     for (const entry of entries) {
       const child = join(directory, entry.name);
-      const blocked = await blockedGuardedPath(ctx, child, settings, false, matcher);
+      const blocked = await blockedGuardedPath(cwd, child, matcher);
       if (blocked) return blocked;
       if (recursive && entry.isDirectory() && entry.name !== ".git") queue.push(child);
     }
@@ -468,14 +492,17 @@ export default function secretsGuard(pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event: any, ctx: any) => {
     if (!settings.get("enabled", true)) return;
+    const cwd = ctx?.cwd ?? process.cwd();
 
     if (event.toolName === "bash") {
       const mode = settings.get<BashGuard>("bashGuard", "best-effort");
       if (mode === "off") return;
       if (mode === "block") return { block: true, reason: "Secrets Guard: bash is blocked by /pip-settings." };
-      const command = String(event.input?.command ?? "");
-      for (const token of bashPathTokens(command)) {
-        const blocked = await blockedGuardedPath(ctx, token, settings);
+      const tokens = bashPathTokens(String(event.input?.command ?? ""));
+      if (!tokens.length) return;
+      const matcher = await createGuardMatcher(ctx, settings);
+      for (const token of tokens) {
+        const blocked = await blockedGuardedPath(cwd, token, matcher);
         if (blocked) return { block: true, reason: blockReason(blocked) };
       }
       return;
@@ -486,8 +513,8 @@ export default function secretsGuard(pi: ExtensionAPI) {
     const searchTool = event.toolName === "ls" || event.toolName === "grep" || event.toolName === "find";
     const rawPath = explicitPathInput(event) ?? (searchTool ? "." : undefined);
     const forWrite = event.toolName === "write" || event.toolName === "edit";
-    let blocked = await blockedGuardedPath(ctx, rawPath, settings, forWrite, matcher);
-    if (!blocked && searchTool) blocked = await guardedDescendantMatch(ctx, rawPath, event.toolName !== "ls", matcher, settings);
+    let blocked = await blockedGuardedPath(cwd, rawPath, matcher, forWrite);
+    if (!blocked && searchTool) blocked = await guardedDescendantMatch(cwd, rawPath, event.toolName !== "ls", matcher);
     if (!blocked) return;
     ctx.ui?.notify?.(`Secrets Guard blocked ${event.toolName}: ${blocked.absolutePath}`, "warning");
     return { block: true, reason: blockReason(blocked) };

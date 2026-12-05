@@ -41,6 +41,7 @@ describe("secrets guard", () => {
 
   it("keeps project paths root-relative and rejects outside paths", () => {
     expect(__test.pathForRoot("/repo", "/repo/guarded/file.txt")).toBe("guarded/file.txt");
+    expect(__test.pathForRoot("/repo", "/repo/..notes/file.txt")).toBe("..notes/file.txt");
     expect(__test.pathForRoot("/repo", "/other/file.txt")).toBeUndefined();
   });
 
@@ -96,9 +97,9 @@ describe("secrets guard", () => {
   it("canonicalizes the nearest existing parent for writes", async () => {
     const dir = tempRepo();
     try {
-      writeFileSync(join(dir, ".secretignore"), "private/\n");
-      mkdirSync(join(dir, "private"));
-      symlinkSync(join(dir, "private"), join(dir, "alias"));
+      mkdirSync(join(dir, "nested", "private"), { recursive: true });
+      writeFileSync(join(dir, "nested", ".secretignore"), "private/\n");
+      symlinkSync(join(dir, "nested", "private"), join(dir, "alias"));
       const pi = createMockPi();
       secretsGuard(pi as any);
       const ctx = createMockCtx({ cwd: dir });
@@ -131,6 +132,81 @@ describe("secrets guard", () => {
       expect(allowed).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("checks nested .secretignore rules from a non-Git workspace", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-secrets-guard-"));
+    try {
+      const nested = join(dir, "mount", "personal");
+      const target = join(nested, "school", "to do.txt");
+      mkdirSync(join(nested, "school"), { recursive: true });
+      writeFileSync(target, "fixture");
+      writeFileSync(join(nested, ".secretignore"), "*\n");
+      const pi = createMockPi();
+      secretsGuard(pi as any);
+      const ctx = createMockCtx({ cwd: dir });
+
+      for (const [toolName, input] of [
+        ["read", { path: target }],
+        ["ls", { path: nested }],
+        ["find", { path: dir, pattern: "*.txt" }],
+        ["bash", { command: `cat '${target}'` }],
+      ] as const) {
+        const [blocked] = await emitEvent(pi, "tool_call", { toolName, input, toolCallId: toolName }, ctx);
+        expect(blocked).toMatchObject({ block: true });
+        expect(blocked.reason).toContain(".secretignore: *");
+      }
+
+      const [allowed] = await emitEvent(pi, "tool_call", { toolName: "read", input: { path: "mount/visible.txt" }, toolCallId: "sibling" }, ctx);
+      expect(allowed).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("scopes rules to their directory and does not let nested rules undo parent blocks", async () => {
+    const dir = tempRepo();
+    try {
+      mkdirSync(join(dir, "docs"));
+      writeFileSync(join(dir, ".secretignore"), "parent-secret.txt\n");
+      writeFileSync(join(dir, "docs", ".secretignore"), "/local/*.txt\n!/local/public.txt\n!parent-secret.txt\n");
+      const pi = createMockPi();
+      secretsGuard(pi as any);
+      const ctx = createMockCtx({ cwd: join(dir, "docs") });
+
+      for (const [path, pattern] of [["local/hidden.txt", "/local/*.txt"], ["parent-secret.txt", "parent-secret.txt"]]) {
+        const [blocked] = await emitEvent(pi, "tool_call", { toolName: "read", input: { path }, toolCallId: path }, ctx);
+        expect(blocked).toMatchObject({ block: true });
+        expect(blocked.reason).toContain(`.secretignore: ${pattern}`);
+      }
+      for (const path of ["local/public.txt", "../local/hidden.txt"]) {
+        const [allowed] = await emitEvent(pi, "tool_call", { toolName: "read", input: { path }, toolCallId: path }, ctx);
+        expect(allowed).toBeUndefined();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not load nested rules through a symlink out of the trusted project", async () => {
+    const dir = tempRepo();
+    const outside = mkdtempSync(join(tmpdir(), "pi-secrets-guard-outside-"));
+    try {
+      writeFileSync(join(outside, ".secretignore"), "*\n");
+      writeFileSync(join(outside, "example.txt"), "outside fixture");
+      symlinkSync(outside, join(dir, "alias"));
+      const pi = createMockPi();
+      secretsGuard(pi as any);
+      const ctx = createMockCtx({ cwd: dir });
+
+      for (const path of ["alias/example.txt", join(outside, "example.txt")]) {
+        const [allowed] = await emitEvent(pi, "tool_call", { toolName: "read", input: { path }, toolCallId: path }, ctx);
+        expect(allowed).toBeUndefined();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 
@@ -167,14 +243,14 @@ describe("secrets guard", () => {
   it("ignores project .secretignore rules when the project is untrusted", async () => {
     const dir = tempRepo();
     try {
-      writeFileSync(join(dir, ".secretignore"), "private/\n");
-      mkdirSync(join(dir, "private"));
-      writeFileSync(join(dir, "private", "notes.txt"), "project data");
+      mkdirSync(join(dir, "nested", "private"), { recursive: true });
+      writeFileSync(join(dir, "nested", ".secretignore"), "private/\n");
+      writeFileSync(join(dir, "nested", "private", "notes.txt"), "project data");
       const pi = createMockPi();
       secretsGuard(pi as any);
       const ctx = createMockCtx({ cwd: dir, projectTrusted: false });
 
-      const [allowed] = await emitEvent(pi, "tool_call", { toolName: "read", input: { path: "private/notes.txt" }, toolCallId: "1" }, ctx);
+      const [allowed] = await emitEvent(pi, "tool_call", { toolName: "read", input: { path: "nested/private/notes.txt" }, toolCallId: "1" }, ctx);
       expect(allowed).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });

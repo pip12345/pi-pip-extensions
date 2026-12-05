@@ -10,13 +10,15 @@ Built-in rules cover common files such as `.env`, private keys, cloud credential
 
 ## Project rules
 
-Add gitignore-style patterns to a trusted project's `.secretignore` file:
+Add gitignore-style patterns to a `.secretignore` file at the trusted project's root or in a subdirectory:
 
 ```gitignore
 private/
 credentials.*
 !credentials.example.json
 ```
+
+Rules apply to paths below the directory containing the file. A `!` exception can cancel a rule in the same file, but cannot undo a block from a parent directory's `.secretignore`.
 
 Project rules are ignored until Pi considers the project trusted. Legacy `.gitignore` protection is available but disabled by default because ignored paths often include non-secret caches and build output.
 
