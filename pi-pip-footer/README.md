@@ -24,7 +24,7 @@ Quota state is isolated by provider, account credential, and effective base URL.
 Configure in `/pip-settings` under **Pip Footer**:
 
 - Enabled
-- Quota provider: `auto`, `codex`, `anthropic`, `copilot`, `off`. Auto checks only an exact supported provider using Pi subscription OAuth; standard API-key models do not trigger subscription endpoints.
+- Quota provider: `auto`, `codex`, `anthropic`, `copilot`, `off`. Auto checks only an exact supported provider using Pi subscription OAuth; standard API-key models do not trigger subscription endpoints. Auto also shows quota that the active model's provider reports itself, such as `claude-agent`. An explicit provider choice uses that provider's quota endpoint instead.
 - Context bar
 - Model
 - Above-editor token counter

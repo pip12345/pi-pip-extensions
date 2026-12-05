@@ -8,7 +8,7 @@ export * from "./auth.ts";
 export * from "./http.ts";
 export * from "./types.ts";
 export * from "./util.ts";
-export { anthropicQuotaAdapter, fetchAnthropicUsage, parseAnthropicUsageResponse, resolveAnthropicUsageUrl } from "./providers/anthropic.ts";
+export { anthropicQuotaAdapter, createAnthropicSnapshot, fetchAnthropicUsage, parseAnthropicUsageResponse, resolveAnthropicUsageUrl } from "./providers/anthropic.ts";
 export { codexQuotaAdapter, fetchCodexUsage, parseCodexUsageResponse, resolveCodexUsageUrl } from "./providers/codex.ts";
 export { copilotQuotaAdapter, fetchCopilotUsage, parseCopilotUsageResponse } from "./providers/copilot.ts";
 

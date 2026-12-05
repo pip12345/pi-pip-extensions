@@ -38,6 +38,7 @@ Choose a model under `claude-agent`. `/claude-agent status` shows setup instruct
 - Claude Code owns HTTP requests and its own retries. Pi's normal outer retry policy still applies to failed provider steps. The bridge discards failed native context before retrying.
 - HTTP response/header observation is unavailable. `provider_stream_event` exposes SDK events. `before_provider_request` observes a logical SDK request, not Anthropic's private HTTP payload. Replacing that request or injecting a custom `fetch` is rejected. Use transcript hooks or CLI environment settings instead.
 - Shell connection settings such as `ANTHROPIC_BASE_URL` remain available to Claude Code. An explicit Pi model endpoint, API key, or custom request header is passed to the CLI, rather than used to make HTTP calls in Pi.
-- Claude Code-specific `/usage`, teams, auto mode, and memory are not exposed.
+- Plan usage (5-hour and weekly windows) is reported to `pi-pip-footer` when it is installed. Pi asks Claude Code for it once per session, when a `claude-agent` model becomes active, through the SDK's experimental usage request. After that, it updates from the rate-limit events Claude Code sends with each response. Pi does not read Claude Code credentials for this. If an SDK release changes the experimental request, the footer shows `usage offline` until the first response of the session.
+- Claude Code-specific teams, auto mode, and memory are not exposed.
 
 The bridge design is adapted from OpenCode's MIT-licensed Claude Agent provider. See `THIRD_PARTY_NOTICES`.

@@ -22,6 +22,19 @@ export interface QuotaSnapshot {
   raw?: unknown;
 }
 
+/**
+ * `pi.events` channel for quota that a model provider reports itself, for providers whose
+ * transport Pi does not own and therefore cannot query over HTTP (for example `claude-agent`).
+ * Standalone packages each bundle their own pip-common, so module state cannot carry this.
+ */
+export const QUOTA_UPDATE_EVENT = "pip:quota-update";
+
+export interface QuotaUpdate {
+  /** Pi model provider id the quota applies to, such as `claude-agent`. */
+  modelProvider: string;
+  snapshot: QuotaSnapshot;
+}
+
 export interface QuotaFetchOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;

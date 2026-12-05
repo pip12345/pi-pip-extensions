@@ -13,6 +13,7 @@ import {
   quotaAdapters,
   quotaCacheIdentity,
   quotaProviderForModelProvider,
+  QUOTA_UPDATE_EVENT,
   installWidgetRestacker,
   settingsFor,
   truncateToWidth,
@@ -21,6 +22,7 @@ import {
   type QuotaProvider,
   type QuotaProviderSetting,
   type QuotaSnapshot as UsageSnapshot,
+  type QuotaUpdate,
 } from "../pip-common/index.ts";
 import { FOOTER_KEY, FOOTER_SETTINGS_ID, USAGE_REFRESH_INTERVAL, WIDGET_KEY } from "./src/constants.ts";
 import { getContextInfo, renderContextLine } from "./src/context.ts";
@@ -48,7 +50,10 @@ export default function (pi: ExtensionAPI) {
   let usageGeneration = 0;
   let activeUsageIdentity: string | null = null;
   let latestUsage: UsageSnapshot | null = null;
+  let sessionCtx: any = null;
   const usageCache = new Map<string, UsageSnapshot>();
+  /** Latest quota that a model provider reported itself, keyed by Pi model provider id. */
+  const publishedUsage = new Map<string, UsageSnapshot>();
 
   function requestTokenRender(): void {
     tuiRef?.requestRender?.();
@@ -155,8 +160,37 @@ export default function (pi: ExtensionAPI) {
     requestTokenRender();
   }
 
+  // Providers whose transport Pi does not own (such as claude-agent) publish their own quota on
+  // QUOTA_UPDATE_EVENT. In auto mode the footer shows that instead of fetching over HTTP.
+  // An explicit quotaProvider setting keeps the HTTP adapters.
+  function publishedUsageFor(ctx: any): UsageSnapshot | undefined {
+    if (settings.get<QuotaProviderSetting>("quotaProvider", "auto") !== "auto") return undefined;
+    const provider = ctx?.model?.provider;
+    return provider ? publishedUsage.get(provider) : undefined;
+  }
+
+  function showPublishedUsage(ctx: any, snapshot: UsageSnapshot): void {
+    usageGeneration++;
+    activeUsageIdentity = `published:${ctx.model.provider}`;
+    latestUsage = snapshot;
+    requestTokenRender();
+  }
+
+  pi.events.on(QUOTA_UPDATE_EVENT, (data: unknown) => {
+    const { modelProvider, snapshot } = data as QuotaUpdate;
+    // Keep the last known windows when a later read fails, matching the HTTP cache behavior.
+    if (!snapshot.windows.length && publishedUsage.get(modelProvider)?.windows.length) return;
+    publishedUsage.set(modelProvider, snapshot);
+    if (sessionActive && publishedUsageFor(sessionCtx) === snapshot) showPublishedUsage(sessionCtx, snapshot);
+  });
+
   async function refreshUsageForModel(ctx: any): Promise<void> {
     if (!sessionActive) return;
+    const published = publishedUsageFor(ctx);
+    if (published) {
+      showPublishedUsage(ctx, published);
+      return;
+    }
     const generation = ++usageGeneration;
     let target: Awaited<ReturnType<typeof resolveUsageTarget>>;
     try {
@@ -202,6 +236,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event: any, ctx: any) => {
     sessionActive = Boolean(ctx.hasUI && settings.get("enabled", true));
     if (!sessionActive) return;
+    sessionCtx = ctx;
     tokenController.resetSession(ctx);
     gitState = readGitState(ctx.cwd);
     tokenController.syncWorkingIndicator(ctx);
@@ -278,7 +313,9 @@ export default function (pi: ExtensionAPI) {
     usageGeneration++;
     activeUsageIdentity = null;
     latestUsage = null;
+    sessionCtx = null;
     usageCache.clear();
+    publishedUsage.clear();
     footerInstalled = false;
     tuiRef = null;
     originalSetWidget = undefined;

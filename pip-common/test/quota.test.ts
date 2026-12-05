@@ -56,7 +56,8 @@ describe("quota helpers", () => {
   });
 
   it("parses anthropic and copilot usage windows", () => {
-    expect(parseAnthropicUsageResponse({ five_hour: { utilization: 0.5 }, seven_day: { utilization: 25 } }, now).map((window) => window.usedPercent)).toEqual([50, 25]);
+    expect(parseAnthropicUsageResponse({ five_hour: { utilization: 1 }, seven_day: { utilization: 25 } }, now).map((window) => window.usedPercent)).toEqual([1, 25]);
+    expect(parseAnthropicUsageResponse({ five_hour: { utilization: null }, seven_day: { utilization: 0.5 } }, now).map((window) => window.usedPercent)).toEqual([0.5]);
     expect(parseCopilotUsageResponse({ quota_reset_date_utc: new Date(now + 3600_000).toISOString(), quota_snapshots: { premium_interactions: { percent_remaining: 80 }, chat: { percent_remaining: 50 } } }, now).map((window) => window.usedPercent)).toEqual([20, 50]);
   });
 
@@ -92,7 +93,7 @@ describe("quota helpers", () => {
       now: () => now,
       fetchImpl: async (input: RequestInfo | URL) => {
         urls.push(String(input));
-        return new Response(JSON.stringify({ five_hour: { utilization: 0.5 } }), { status: 200 });
+        return new Response(JSON.stringify({ five_hour: { utilization: 50 } }), { status: 200 });
       },
     });
 

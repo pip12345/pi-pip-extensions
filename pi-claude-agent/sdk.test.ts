@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Type } from "typebox";
 import { createModels, InMemoryModelsStore, normalizeContext, type Message } from "@earendil-works/pi-ai";
-import { authenticated, baseOptions, executable, loadSDK, loggedIn, probe, requireExecutable, verifyVersion } from "./src/sdk.ts";
+import { authenticated, baseOptions, executable, loadSDK, loggedIn, planUsage, probe, requireExecutable, verifyVersion } from "./src/sdk.ts";
 import { ClaudeRuntime } from "./src/runtime.ts";
 import { createClaudeProvider, modelDefinition } from "./src/provider.ts";
 import { createMockCtx, createMockPi, emitEvent, runCommand } from "../pip-common/testing.ts";
@@ -137,6 +137,12 @@ describe("real Anthropic SDK subprocess contract (no network or login)", () => {
     expect(found.account.subscriptionType).toBe("Claude Max");
     expect(found.models).toMatchObject([{ value: "sonnet", contextWindow: 1_000_000 }]);
     expect(found.models[0]!.supportsThinkingOff).toBe(false);
+  }, 15_000);
+
+  it("reads plan usage through the SDK's experimental control request", async () => {
+    const usage = await planUsage(await loadSDK(), baseOptions(fixture, process.cwd()));
+    expect(usage.rate_limits_available).toBe(true);
+    expect(usage.rate_limits?.five_hour?.utilization).toBe(5);
   }, 15_000);
 
   it("passes real SDK MCP calls through Pi's tool boundary and continues the same subprocess", async () => {

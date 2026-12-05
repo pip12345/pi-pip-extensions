@@ -1,24 +1,30 @@
 import { getClaudeToken } from "../auth.ts";
 import { fetchWithTimeout, joinUrlPath } from "../http.ts";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../types.ts";
-import { normalizePercent, formatResetTime } from "../util.ts";
+import { clampPercent, formatResetTime } from "../util.ts";
 
 const PROVIDER = "Claude";
 const PROVIDER_ID = "anthropic" as const;
 const DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com";
 const ANTHROPIC_USAGE_PATH = "/api/oauth/usage";
 
-function snapshot(windows: QuotaWindow[], options: QuotaFetchOptions | undefined, raw?: unknown, error?: string): QuotaSnapshot {
-  return { provider: PROVIDER, providerId: PROVIDER_ID, windows, error, fetchedAt: options?.now?.() ?? Date.now(), raw };
+export function createAnthropicSnapshot(windows: QuotaWindow[], fetchedAt: number, raw?: unknown, error?: string): QuotaSnapshot {
+  return { provider: PROVIDER, providerId: PROVIDER_ID, windows, error, fetchedAt, raw };
 }
 
+function snapshot(windows: QuotaWindow[], options: QuotaFetchOptions | undefined, raw?: unknown, error?: string): QuotaSnapshot {
+  return createAnthropicSnapshot(windows, options?.now?.() ?? Date.now(), raw, error);
+}
+
+// The usage endpoint reports utilization as a 0-100 percentage. A fraction heuristic would
+// misread a genuine 1% as 100%, so values are only clamped.
 export function parseAnthropicUsageResponse(data: any, now = Date.now()): QuotaWindow[] {
   const windows: QuotaWindow[] = [];
-  if (data?.five_hour?.utilization !== undefined) {
-    windows.push({ label: "5h", usedPercent: normalizePercent(data.five_hour.utilization), resetsIn: data.five_hour.resets_at ? formatResetTime(new Date(data.five_hour.resets_at), now) : undefined, raw: data.five_hour });
+  if (data?.five_hour?.utilization != null) {
+    windows.push({ label: "5h", usedPercent: clampPercent(data.five_hour.utilization), resetsIn: data.five_hour.resets_at ? formatResetTime(new Date(data.five_hour.resets_at), now) : undefined, raw: data.five_hour });
   }
-  if (data?.seven_day?.utilization !== undefined) {
-    windows.push({ label: "Week", usedPercent: normalizePercent(data.seven_day.utilization), resetsIn: data.seven_day.resets_at ? formatResetTime(new Date(data.seven_day.resets_at), now) : undefined, raw: data.seven_day });
+  if (data?.seven_day?.utilization != null) {
+    windows.push({ label: "Week", usedPercent: clampPercent(data.seven_day.utilization), resetsIn: data.seven_day.resets_at ? formatResetTime(new Date(data.seven_day.resets_at), now) : undefined, raw: data.seven_day });
   }
   return windows;
 }

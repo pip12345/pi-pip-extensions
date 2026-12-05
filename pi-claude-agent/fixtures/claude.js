@@ -59,6 +59,10 @@ async function handle(message) {
         });
         break;
       case "get_context_usage": response(message.request_id, { rawMaxTokens: 1_000_000 }); break;
+      case "get_usage": response(message.request_id, {
+        subscription_type: "max", rate_limits_available: true,
+        rate_limits: { five_hour: { utilization: 5, resets_at: "2026-01-01T02:00:00Z" }, seven_day: { utilization: 1, resets_at: null } },
+      }); break;
       case "interrupt": response(message.request_id); result(); break;
       default: response(message.request_id);
     }

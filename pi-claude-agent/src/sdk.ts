@@ -1,4 +1,4 @@
-import type { AccountInfo, Options, Query, ModelInfo } from "@anthropic-ai/claude-agent-sdk";
+import type { AccountInfo, Options, Query, ModelInfo, SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
 import { execFile } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
@@ -135,15 +135,37 @@ export interface DiscoveredModel extends ModelInfo {
 }
 export interface Probe { account: AccountInfo; models: DiscoveredModel[]; version: string; }
 
-export async function probe(sdk: AgentSDK, options: Options, signal?: AbortSignal): Promise<Probe> {
+// Runs control requests against a short-lived CLI process. No prompt is sent, so the work uses no model tokens.
+async function controlQuery<T>(sdk: AgentSDK, options: Options, work: (query: Query) => Promise<T>): Promise<T> {
   let finish!: () => void;
   const done = new Promise<void>((resolve) => { finish = resolve; });
   async function* input(): AsyncGenerator<never> { await done; }
   const query: Query = sdk.query({ prompt: input(), options });
-  // Drain diagnostic events without retaining provider payloads. No prompt is sent, so discovery uses no model tokens.
+  // Drain diagnostic events without retaining provider payloads.
   const pump = (async () => { for await (const _ of query) { /* initialization uses control messages */ } })();
   pump.catch(() => {});
   try {
+    return await work(query);
+  } finally {
+    finish();
+    query.close();
+    await bounded(pump, undefined, 5_000).catch(() => {});
+  }
+}
+
+/**
+ * Reads Claude Code's `/usage` data. The SDK marks this request experimental. When a release
+ * renames or removes it, this rejects and Pi's footer shows usage as offline. Model turns are unaffected.
+ */
+export function planUsage(sdk: AgentSDK, options: Options, signal?: AbortSignal): Promise<SDKControlGetUsageResponse> {
+  return controlQuery(sdk, options, async (query) => {
+    await bounded(query.initializationResult(), signal);
+    return bounded(query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), signal);
+  });
+}
+
+export function probe(sdk: AgentSDK, options: Options, signal?: AbortSignal): Promise<Probe> {
+  return controlQuery(sdk, options, async (query) => {
     const init = await bounded(query.initializationResult(), signal);
     verifyVersion(init.claude_code_version);
     if (!loggedIn(init.account)) throw new Error("Claude Code is not logged in. Run `claude auth login` on this machine.");
@@ -156,9 +178,5 @@ export async function probe(sdk: AgentSDK, options: Options, signal?: AbortSigna
       }
     }
     return { account: init.account, models, version: init.claude_code_version! };
-  } finally {
-    finish();
-    query.close();
-    await bounded(pump, undefined, 5_000).catch(() => {});
-  }
+  });
 }

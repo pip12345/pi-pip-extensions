@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import pipFooter, { __test } from "./index.ts";
 import { createMockCtx, createMockPi, emitEvent } from "../pip-common/testing.ts";
-import { getPipSettingsRegistry, registerFooterItem } from "../pip-common/index.ts";
+import { createAnthropicSnapshot, getPipSettingsRegistry, QUOTA_UPDATE_EVENT, registerFooterItem } from "../pip-common/index.ts";
 
 const theme = { fg: (_name: string, text: string) => text };
 
@@ -229,6 +229,38 @@ describe("pi-pip-footer", () => {
       "https://two.example/wham/usage",
       "https://three.example/wham/usage",
     ]);
+    await emitEvent(pi, "session_shutdown", {}, ctx);
+  });
+
+  it("shows quota that the active model's provider publishes, without fetching it", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const pi = createMockPi();
+    pipFooter(pi as any);
+    const ctx = createMockCtx({ model: { id: "opus", name: "Opus", provider: "claude-agent", contextWindow: 200_000 } });
+    ctx.modelRegistry = { isUsingOAuth: () => false };
+    const getFooter = captureFooter(ctx);
+    const publish = (modelProvider: string, windows: any[], error?: string) =>
+      pi.events.emit(QUOTA_UPDATE_EVENT, { modelProvider, snapshot: createAnthropicSnapshot(windows, Date.now(), undefined, error) });
+
+    await emitEvent(pi, "session_start", {}, ctx);
+    const footer = getFooter();
+    publish("claude-agent", [], "get_usage failed");
+    expect(footer.render(120).join("\n")).toContain("usage offline");
+
+    publish("claude-agent", [{ label: "5h", usedPercent: 37 }]);
+    expect(footer.render(120).join("\n")).toContain("37%");
+    publish("claude-agent", [], "later failure");
+    publish("anthropic", [{ label: "5h", usedPercent: 90 }]);
+    expect(footer.render(120).join("\n")).toContain("37%");
+
+    ctx.model = { id: "other", name: "Other", provider: "openai", contextWindow: 200_000 };
+    await emitEvent(pi, "model_select", {}, ctx);
+    expect(footer.render(120).join("\n")).not.toContain("37%");
+    ctx.model = { id: "opus", name: "Opus", provider: "claude-agent", contextWindow: 200_000 };
+    await emitEvent(pi, "model_select", {}, ctx);
+    expect(footer.render(120).join("\n")).toContain("37%");
+    expect(fetch).not.toHaveBeenCalled();
     await emitEvent(pi, "session_shutdown", {}, ctx);
   });
 
