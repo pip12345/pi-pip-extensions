@@ -6,7 +6,7 @@ import { createQuestionState, questionSaveCustom, questionSelect, questionSetTab
 import { QUESTION_LIMITS, validateQuestions, type QuestionInfo } from "./src/schema.ts";
 import { __test as uiTest } from "./src/ui.ts";
 import { resetPipToolsForTests, visibleWidth } from "../pip-common/index.ts";
-import { createMockPi, getRegisteredTool } from "../pip-common/testing.ts";
+import { createMockCtx, createMockPi, emitEvent, getRegisteredTool } from "../pip-common/testing.ts";
 
 const questions: QuestionInfo[] = [
   {
@@ -30,6 +30,11 @@ const questions: QuestionInfo[] = [
 
 beforeEach(() => resetPipToolsForTests());
 
+async function loadInTui(pi: ReturnType<typeof createMockPi>) {
+  extension(pi as any);
+  await emitEvent(pi, "session_start", { reason: "startup" }, createMockCtx({ mode: "tui" }));
+}
+
 function exec(tool: any, params: any, customCtx: any = {}) {
   const ctx = {
     hasUI: true,
@@ -50,15 +55,22 @@ function makeComponent(qs: QuestionInfo[] = questions, terminalRows?: number) {
 }
 
 describe("pi-question", () => {
-  it("registers the question tool", () => {
+  it.each(["print", "json", "rpc"])("does not offer the question tool in %s mode, where no one can answer it", async (mode) => {
     const pi = createMockPi();
     extension(pi as any);
+    await emitEvent(pi, "session_start", { reason: "startup" }, createMockCtx({ mode }));
+    expect(getRegisteredTool(pi, "question")).toBeUndefined();
+  });
+
+  it("registers the question tool in the terminal UI", async () => {
+    const pi = createMockPi();
+    await loadInTui(pi);
     expect(getRegisteredTool(pi, "question").exposure).toBe("model-only");
   });
 
   it("returns answered output", async () => {
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     const result = await exec(getRegisteredTool(pi, "question"), { questions: [questions[0]] });
     expect(result.content[0].text).toContain("User has answered your questions");
     expect(result.details.answers).toEqual([["Yes"]]);
@@ -67,7 +79,7 @@ describe("pi-question", () => {
 
   it("returns dismissed output", async () => {
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     const result = await exec(getRegisteredTool(pi, "question"), { questions: [questions[0]] }, { ui: { custom: async () => ({ answers: [], rejected: true }) } });
     expect(result.content[0].text).toContain("dismissed");
     expect(result.details.rejected).toBe(true);
@@ -75,19 +87,19 @@ describe("pi-question", () => {
 
   it("throws without UI", async () => {
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     await expect(exec(getRegisteredTool(pi, "question"), { questions: [questions[0]] }, { hasUI: false, ui: {} })).rejects.toThrow(/interactive UI/);
   });
 
   it("validates empty questions", async () => {
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     await expect(exec(getRegisteredTool(pi, "question"), { questions: [] })).rejects.toThrow(/at least one question/);
   });
 
   it("treats undefined UI custom result as dismissed", async () => {
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     const result = await exec(getRegisteredTool(pi, "question"), { questions: [questions[0]] }, { ui: { custom: async () => undefined } });
     expect(result.details.rejected).toBe(true);
   });
@@ -110,7 +122,7 @@ describe("pi-question", () => {
     expect(() => validateQuestions([{ question: "What path?", header: "Path", options: [] }])).not.toThrow();
 
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     const result = await exec(getRegisteredTool(pi, "question"), { questions: [{ question: "What path?", header: "Path" }] }, { ui: { custom: async () => ({ answers: [["/tmp/a"]], rejected: false }) } });
     expect(result.details.questions[0].options).toEqual([]);
     expect(result.details.answers).toEqual([["/tmp/a"]]);
@@ -247,19 +259,19 @@ describe("pi-question", () => {
     expect(rendered.every((line) => visibleWidth(line) <= 44)).toBe(true);
   });
 
-  it("renders answered result", () => {
+  it("renders answered result", async () => {
     const pi = createMockPi();
-    extension(pi as any);
+    await loadInTui(pi);
     const tool = getRegisteredTool(pi, "question");
     expect(tool).toBeTruthy();
     const result = tool.renderResult({ details: { questions: [questions[0]], answers: [["Yes"]], rejected: false }, content: [] }, {}, {});
     expect(result.render(80).join("\n")).toContain("Yes");
   });
 
-  it("keeps answered result visible when tool-ui is loaded", () => {
+  it("keeps answered result visible when tool-ui is loaded", async () => {
     const pi = createMockPi();
     toolUi(pi as any);
-    extension(pi as any);
+    await loadInTui(pi);
     const tool = getRegisteredTool(pi, "question");
     expect(tool.renderShell).toBeUndefined();
     const rendered = tool.renderResult({ details: { questions: [questions[0]], answers: [["Yes"]], rejected: false }, content: [] }, { expanded: false }, {}).render(80).join("\n");

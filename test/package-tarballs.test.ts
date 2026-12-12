@@ -20,7 +20,6 @@ let combinedInstallDir: string;
 let featurePacks: PackResult[];
 
 const EXPECTED_STANDALONE_TOOLS: Record<string, string[]> = {
-  "pi-question": ["question"],
   "pi-subagents": ["subagent", "subagent_message", "subagent_status"],
   "pi-todo": ["todo_read", "todo_update", "todo_write"],
   "pi-tool-ui": [],
@@ -113,6 +112,7 @@ describe("standalone package tarballs", () => {
         expect([...featureExtension.tools.keys()].sort(), `${pack.name} registers tools without sibling features`).toEqual(EXPECTED_STANDALONE_TOOLS[pack.name]);
       }
       if (pack.name === "pi-tool-ui") expect(featureExtension.toolRenderers, "Tool UI registers a display resolver").toHaveLength(1);
+      if (pack.name === "pi-question") expect(featureExtension.handlers.has("session_start"), "Question registers its tool when a TUI session starts").toBe(true);
       if (pack.name === "pi-stats") expect(featureExtension.commands.has("stats"), "Stats loads without Subagents").toBe(true);
     }
   }, 120_000);
