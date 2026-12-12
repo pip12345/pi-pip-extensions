@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Type } from "typebox";
 import { createModels, InMemoryModelsStore, normalizeContext, type Message } from "@earendil-works/pi-ai";
-import { authenticated, baseOptions, executable, loadSDK, loggedIn, probe, requireExecutable, verifyVersion } from "./src/sdk.ts";
+import { authenticated, baseOptions, executable, loadSDK, loggedIn, priced, probe, requireExecutable, verifyVersion } from "./src/sdk.ts";
 import { ClaudeRuntime } from "./src/runtime.ts";
 import { QuotaTracker } from "./src/quota.ts";
 import { memoryRecords } from "./src/store.ts";
@@ -109,6 +109,14 @@ describe("Claude Agent setup", () => {
     expect(loggedIn({ apiProvider: "firstParty", subscriptionType: "Claude Max" })).toBe(true);
     expect(loggedIn({ apiProvider: "firstParty", tokenSource: "none" })).toBe(false);
     expect(loggedIn({ apiProvider: "bedrock" })).toBe(true);
+  });
+
+  it("prices first-party logins, subscriptions included, but not cloud backends or custom endpoints", () => {
+    expect(priced({ apiProvider: "firstParty", subscriptionType: "Claude Max" }, {})).toBe(true);
+    expect(priced({ apiProvider: "firstParty", apiKeySource: "environment" }, {})).toBe(true);
+    expect(priced({ apiProvider: "firstParty" }, { ANTHROPIC_BASE_URL: "https://gateway.example" })).toBe(false);
+    expect(priced({ apiProvider: "bedrock" }, {})).toBe(false);
+    expect(priced(undefined, {})).toBe(false);
   });
 
   it("uses discovered effort capabilities and does not advertise thinking-off for mandatory-thinking models", () => {
@@ -246,7 +254,8 @@ describe("real Anthropic SDK subprocess contract (no network or login)", () => {
     try {
       const refreshed = await models.refresh();
       expect([...refreshed.errors.values()].map((error) => error.message)).toEqual([]);
-      expect(models.getModel("claude-agent", "sonnet")).toMatchObject({ contextWindow: 1_000_000, thinkingLevelMap: { off: null } });
+      // The fixture account is a Claude Max subscription: catalog prices apply as an API-equivalent estimate.
+      expect(models.getModel("claude-agent", "sonnet")).toMatchObject({ contextWindow: 1_000_000, thinkingLevelMap: { off: null }, cost: { input: 2, output: 10 } });
     } finally { await runtime.close(); }
   }, 15_000);
 });
