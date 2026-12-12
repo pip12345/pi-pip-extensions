@@ -1,7 +1,7 @@
 import type { AccountInfo, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { randomUUID } from "node:crypto";
+import { randomUUID, type UUID } from "node:crypto";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { bounded, loggedIn, verifyVersion, type AgentSDK } from "./sdk.ts";
+import { bounded, loggedIn, readUsage, verifyVersion, type AgentSDK } from "./sdk.ts";
 import { ToolBridge } from "./bridge.ts";
 import type { InputContent } from "./history.ts";
 
@@ -23,6 +23,7 @@ export class ClaudeSession {
   private stopping?: Promise<void>;
   private info?: AccountInfo;
   get account(): AccountInfo | undefined { return this.info; }
+  usage(): ReturnType<typeof readUsage> { return readUsage(this.query); }
   readonly ready: Promise<void>;
 
   constructor(sdk: AgentSDK, options: Options, readonly bridge: ToolBridge) {
@@ -59,24 +60,40 @@ export class ClaudeSession {
     }
   }
 
-  begin(content: InputContent): void {
+  get running(): boolean { return !!this.turn && !this.turn.finished && !this.ended; }
+  get stopped(): boolean { return this.ended || !!this.stopping; }
+
+  // `uuid` becomes the message's ID in Claude's saved session, so a fork can end at it.
+  begin(content: InputContent, uuid: UUID = randomUUID()): void {
     if (this.ended || this.stopping) throw this.failure ?? new Error("Claude Code session has stopped.");
     if (this.turn && !this.turn.finished) throw new Error("Claude Code is still finishing the previous turn.");
     let drain!: () => void;
     const drained = new Promise<void>((done) => { drain = done; });
     this.turn = { messages: [], finished: false, drained, drain };
-    this.send(content);
+    this.send(content, uuid);
   }
 
-  private send(content: InputContent, priority?: "next"): void {
-    this.input.enqueue({ type: "user", uuid: randomUUID(), message: { role: "user", content }, parent_tool_use_id: null, ...(priority ? { priority } : {}) });
+  private send(content: InputContent, uuid: UUID, priority?: "next"): void {
+    this.input.enqueue({ type: "user", uuid, message: { role: "user", content }, parent_tool_use_id: null, ...(priority ? { priority } : {}) });
   }
 
-  continue(results: ToolResultMessage[], content?: InputContent): void {
-    if (!this.turn || this.turn.finished || this.ended) throw new Error("Claude's pending tool turn is no longer running.");
+  continue(results: ToolResultMessage[], content?: InputContent, uuid: UUID = randomUUID()): void {
+    if (!this.running) throw new Error("Claude's pending tool turn is no longer running.");
     // Queue steering before releasing results, so Claude cannot start inference without the new input.
-    if (content?.length) this.send(content, "next");
+    if (content?.length) this.send(content, uuid, "next");
     for (const result of results) this.bridge.resolve(result);
+  }
+
+  // Ends the running turn but keeps the process. Claude Code records the partial reply before it reports
+  // the result, so the drain must finish before another turn starts. Tool calls still waiting for Pi are
+  // answered as cancelled only after that, so they cannot start a new inference.
+  async interrupt(): Promise<void> {
+    const turn = this.turn;
+    if (turn && !turn.finished && !this.ended) {
+      await bounded(this.query.interrupt(), undefined, 5_000);
+      await bounded(turn.drained, undefined, 10_000);
+    }
+    this.bridge.cancel();
   }
 
   private async next(signal?: AbortSignal): Promise<SDKMessage> {
@@ -107,6 +124,12 @@ export class ClaudeSession {
       if (message.type === "stream_event" && message.parent_tool_use_id === null && message.event.type === "message_stop" && calledTools) return "tools";
       if (message.type === "result") return "stop";
     }
+  }
+
+  // Also valid while a tool turn is parked: Claude's next inference in that turn uses the new model.
+  async setModel(model: string, signal?: AbortSignal): Promise<void> {
+    if (this.ended || this.stopping) throw this.failure ?? new Error("Claude Code session has stopped.");
+    await bounded(this.query.setModel(model), signal);
   }
 
   stop(): Promise<void> {

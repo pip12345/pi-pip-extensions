@@ -91,12 +91,16 @@ export class ToolBridge {
     return { type: "sdk", name: "pi", instance: server as unknown as McpSdkServerConfigWithInstance["instance"] };
   }
 
-  async close(): Promise<void> {
-    // The caller must interrupt/drain or close Claude first. Resolving earlier could start a new
-    // inference with synthetic cancellation results while Pi is trying to stop the conversation.
+  // The caller must interrupt/drain or close Claude first. Resolving earlier could start a new
+  // inference with synthetic cancellation results while Pi is trying to stop the conversation.
+  cancel(): void {
     for (const call of this.calls.values()) call.resolve({ isError: true, content: [{ type: "text", text: "Cancelled by user." }] });
     this.calls.clear();
     this.next = undefined;
+  }
+
+  async close(): Promise<void> {
+    this.cancel();
     await this.closeServer?.();
   }
 }

@@ -5,6 +5,7 @@ import { copilotQuotaAdapter } from "./providers/copilot.ts";
 import type { QuotaCredentials, QuotaFetchOptions, QuotaProvider, QuotaProviderAdapter, QuotaProviderSetting, QuotaSnapshot } from "./types.ts";
 
 export * from "./auth.ts";
+export * from "./claude-agent.ts";
 export * from "./http.ts";
 export * from "./types.ts";
 export * from "./util.ts";
@@ -21,8 +22,7 @@ export const quotaAdapters: Record<QuotaProvider, QuotaProviderAdapter> = {
 export function quotaProviderForModelProvider(modelProvider: string | undefined): QuotaProvider | null {
   switch (String(modelProvider ?? "").toLowerCase()) {
     case "openai-codex": return "codex";
-    case "anthropic":
-    case "claude-agent": return "anthropic";
+    case "anthropic": return "anthropic";
     case "github-copilot": return "copilot";
     default: return null;
   }
@@ -30,10 +30,7 @@ export function quotaProviderForModelProvider(modelProvider: string | undefined)
 
 export function detectQuotaProvider(modelProvider: string | undefined, configured: QuotaProviderSetting, usingOAuth = false): QuotaProvider | null {
   if (configured !== "auto") return configured === "off" ? null : configured;
-  // Claude Agent authenticates outside Pi. Its quota reader checks Claude Code's
-  // OAuth file instead of relying on Pi's subscription-login flag.
-  const externalOAuth = String(modelProvider ?? "").toLowerCase() === "claude-agent";
-  return usingOAuth || externalOAuth ? quotaProviderForModelProvider(modelProvider) : null;
+  return usingOAuth ? quotaProviderForModelProvider(modelProvider) : null;
 }
 
 export function quotaCacheIdentity(provider: QuotaProvider, modelBaseUrl: string | undefined, credentials: QuotaCredentials | null | undefined): string {

@@ -59,6 +59,10 @@ async function handle(message) {
         });
         break;
       case "get_context_usage": response(message.request_id, { rawMaxTokens: 1_000_000 }); break;
+      case "get_usage": response(message.request_id, {
+        subscription_type: "max", rate_limits_available: true,
+        rate_limits: { five_hour: { utilization: 8, resets_at: "2099-01-01T00:00:00.000000+00:00" }, seven_day: { utilization: 4, resets_at: "2099-01-07T00:00:00.000000+00:00" } },
+      }); break;
       case "interrupt": response(message.request_id); result(); break;
       default: response(message.request_id);
     }
@@ -68,6 +72,9 @@ async function handle(message) {
     turns++;
     const hasTools = initialize.sdkMcpServers?.includes("pi");
     send({ type: "system", subtype: "init", mcp_servers: hasTools ? [{ name: "pi", status: "connected" }] : [] });
+    // Recorded shape from Claude Code 2.1.346: unifiedWindows is sent beside the typed SDKRateLimitInfo fields.
+    send({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 4070908800, rateLimitType: "five_hour", isUsingOverage: false,
+      unifiedWindows: { five_hour: { utilization: 0.08, resetsAt: 4070908800, status: "allowed" }, seven_day: { utilization: 0.04, resetsAt: 4071427200, status: "allowed" } } } });
     if (hasTools && turns === 1) {
       await mcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "fixture", version: "1" } } });
       await mcp({ jsonrpc: "2.0", method: "notifications/initialized" });

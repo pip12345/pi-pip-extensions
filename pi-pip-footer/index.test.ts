@@ -1,28 +1,33 @@
-import { mkdtempSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import pipFooter, { __test } from "./index.ts";
 import { createMockCtx, createMockPi, emitEvent } from "../pip-common/testing.ts";
-import { getPipSettingsRegistry, registerFooterItem } from "../pip-common/index.ts";
-import { USAGE_REFRESH_INTERVAL } from "./src/constants.ts";
+import { CLAUDE_AGENT_QUOTA_CHANNEL, getPipSettingsRegistry, registerFooterItem } from "../pip-common/index.ts";
 
 const theme = { fg: (_name: string, text: string) => text };
 const temporaryHomes: string[] = [];
 
-function claudeCodeHome(token?: string): string {
+// A home with a Claude Code credential file, which the footer must never read, and Pi's own Anthropic login.
+function claudeCodeHome(): void {
   const home = mkdtempSync(join(tmpdir(), "claude-footer-"));
   temporaryHomes.push(home);
   const directory = join(home, ".claude");
   mkdirSync(directory);
   vi.stubEnv("HOME", home);
   vi.stubEnv("CLAUDE_CONFIG_DIR", directory);
-  const path = join(directory, ".credentials.json");
-  if (token) writeFileSync(path, JSON.stringify({ claudeAiOauth: { accessToken: token } }));
+  writeFileSync(join(directory, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "claude-code-token" } }));
   const piAuth = join(home, ".pi", "agent");
   mkdirSync(piAuth, { recursive: true });
-  writeFileSync(join(piAuth, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "other-pi-login" } }));
-  return path;
+  writeFileSync(join(piAuth, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "pi-anthropic-login" } }));
+}
+
+function claudeAgentWindows(fiveHour: number, observed = new Date().toISOString()) {
+  return { windows: [
+    { kind: "five_hour", utilization: fiveHour / 100, known: true, status: "allowed", overage: false, observed },
+    { kind: "seven_day", utilization: 0, known: false, status: "rejected", overage: true, observed },
+  ] };
 }
 
 function oauthRegistry(token: string, accountId?: string) {
@@ -253,83 +258,67 @@ describe("pi-pip-footer", () => {
     await emitEvent(pi, "session_shutdown", {}, ctx);
   });
 
-  it.each(["auto", "anthropic"])("shows Claude Agent quota with Claude Code credentials in %s mode", async (configured) => {
-    claudeCodeHome("native-token");
-    const fetchSpy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
-      five_hour: { utilization: 37 }, seven_day: { utilization: 12 },
-    }), { status: 200 }));
+  it("shows Claude Agent quota published by pi-claude-agent without fetching or reading Claude Code credentials", async () => {
+    claudeCodeHome();
+    const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     const pi = createMockPi();
     pipFooter(pi as any);
-    getPipSettingsRegistry(pi).set("pi-pip-footer.quotaProvider", configured);
+    // Published before the session starts, as the startup usage call can be.
+    pi.events.emit(CLAUDE_AGENT_QUOTA_CHANNEL, claudeAgentWindows(37));
     const ctx = createMockCtx({ model: { provider: "claude-agent", baseUrl: "https://api.anthropic.com", contextWindow: 200_000 } });
-    const getApiKey = vi.fn();
-    ctx.modelRegistry = { isUsingOAuth: () => false, getApiKeyForProvider: getApiKey };
+    ctx.modelRegistry = { isUsingOAuth: () => false, getApiKeyForProvider: vi.fn() };
     const getFooter = captureFooter(ctx);
-
     await emitEvent(pi, "session_start", {}, ctx);
-    await vi.waitFor(() => expect(getFooter().render(120).join("\n")).toContain("37%"));
-    expect(getFooter().render(120).join("\n")).toContain("12%");
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchSpy.mock.calls[0];
-    expect(url).toBe("https://api.anthropic.com/api/oauth/usage");
-    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer native-token");
-    expect(getApiKey).not.toHaveBeenCalled();
+    expect(getFooter().render(120).join("\n")).toContain("37%");
+    expect(getFooter().render(120).join("\n")).toContain("100%");
+    pi.events.emit(CLAUDE_AGENT_QUOTA_CHANNEL, claudeAgentWindows(48));
+    expect(getFooter().render(120).join("\n")).toContain("48%");
+    pi.events.emit(CLAUDE_AGENT_QUOTA_CHANNEL, { windows: [] });
+    expect(getFooter().render(120).join("\n")).not.toContain("48%");
+    expect(getFooter().render(120).join("\n")).not.toContain("usage offline");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(ctx.modelRegistry.getApiKeyForProvider).not.toHaveBeenCalled();
     await emitEvent(pi, "session_shutdown", {}, ctx);
   });
 
-  it("rereads Claude Code tokens on quota refresh and clears quota after logout", async () => {
+  it("drops stale Claude Agent windows on the refresh timer", async () => {
     vi.useFakeTimers();
-    const path = claudeCodeHome("first-native-token");
-    const tokens: Array<string | null> = [];
-    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
-      tokens.push(new Headers(init?.headers).get("Authorization"));
-      return new Response(JSON.stringify({ five_hour: { utilization: tokens.length === 1 ? 37 : 48 } }), { status: 200 });
-    });
     const pi = createMockPi();
     pipFooter(pi as any);
     const ctx = createMockCtx({ model: { provider: "claude-agent", contextWindow: 200_000 } });
     ctx.modelRegistry = { isUsingOAuth: () => false };
     const getFooter = captureFooter(ctx);
     await emitEvent(pi, "session_start", {}, ctx);
-    await vi.advanceTimersByTimeAsync(0);
+    pi.events.emit(CLAUDE_AGENT_QUOTA_CHANNEL, claudeAgentWindows(37));
     expect(getFooter().render(120).join("\n")).toContain("37%");
-
-    writeFileSync(path, JSON.stringify({ claudeAiOauth: { accessToken: "second-native-token" } }));
-    await vi.advanceTimersByTimeAsync(USAGE_REFRESH_INTERVAL);
-    expect(tokens).toEqual(["Bearer first-native-token", "Bearer second-native-token"]);
-    expect(getFooter().render(120).join("\n")).toContain("48%");
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
     expect(getFooter().render(120).join("\n")).not.toContain("37%");
-
-    unlinkSync(path);
-    await vi.advanceTimersByTimeAsync(USAGE_REFRESH_INTERVAL);
-    expect(tokens).toHaveLength(2);
-    expect(getFooter().render(120).join("\n")).not.toContain("48%");
-    expect(getFooter().render(120).join("\n")).toContain("usage offline");
     await emitEvent(pi, "session_shutdown", {}, ctx);
   });
 
-  it.each([undefined, "invalid json", JSON.stringify({ apiKey: "native-api-key" })])(
-    "does not use another Pi login when Claude Code OAuth is unavailable: %s",
-    async (contents) => {
-      const path = claudeCodeHome();
-      if (contents) writeFileSync(path, contents);
-      const fetchSpy = vi.fn();
-      vi.stubGlobal("fetch", fetchSpy);
-      const pi = createMockPi();
-      pipFooter(pi as any);
-      const ctx = createMockCtx({ model: { provider: "claude-agent", contextWindow: 200_000 } });
-      ctx.modelRegistry = oauthRegistry("unrelated-pi-token");
-      const getFooter = captureFooter(ctx);
-      await emitEvent(pi, "session_start", {}, ctx);
-      await vi.waitFor(() => expect(getFooter().render(120).join("\n")).toContain("usage offline"));
-      expect(fetchSpy).not.toHaveBeenCalled();
-      await emitEvent(pi, "session_shutdown", {}, ctx);
-    },
-  );
+  it("uses Pi's own Anthropic login, never Claude Code's, when anthropic quota is chosen explicitly", async () => {
+    claudeCodeHome();
+    const fetchSpy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ five_hour: { utilization: 21 } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const pi = createMockPi();
+    pipFooter(pi as any);
+    getPipSettingsRegistry(pi).set("pi-pip-footer.quotaProvider", "anthropic");
+    pi.events.emit(CLAUDE_AGENT_QUOTA_CHANNEL, claudeAgentWindows(37));
+    const ctx = createMockCtx({ model: { provider: "claude-agent", baseUrl: "https://claude-code.example", contextWindow: 200_000 } });
+    ctx.modelRegistry = { isUsingOAuth: () => false };
+    const getFooter = captureFooter(ctx);
+    await emitEvent(pi, "session_start", {}, ctx);
+    await vi.waitFor(() => expect(getFooter().render(120).join("\n")).toContain("21%"));
+    expect(getFooter().render(120).join("\n")).not.toContain("37%");
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url).toBe("https://api.anthropic.com/api/oauth/usage");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer pi-anthropic-login");
+    await emitEvent(pi, "session_shutdown", {}, ctx);
+  });
 
   it("skips Claude Agent quota when headless, disabled, or quota is off", async () => {
-    claudeCodeHome("native-token");
+    claudeCodeHome();
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
     for (const mode of ["headless", "disabled", "off"]) {
@@ -339,8 +328,11 @@ describe("pi-pip-footer", () => {
       if (mode === "off") getPipSettingsRegistry(pi).set("pi-pip-footer.quotaProvider", "off");
       const ctx = createMockCtx({ hasUI: mode !== "headless", model: { provider: "claude-agent", contextWindow: 200_000 } });
       ctx.modelRegistry = { isUsingOAuth: () => false };
+      const getFooter = captureFooter(ctx);
       await emitEvent(pi, "session_start", {}, ctx);
+      pi.events.emit(CLAUDE_AGENT_QUOTA_CHANNEL, claudeAgentWindows(37));
       await emitEvent(pi, "model_select", {}, ctx);
+      expect(getFooter()?.render(120).join("\n") ?? "").not.toContain("37%");
       await emitEvent(pi, "session_shutdown", {}, ctx);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
