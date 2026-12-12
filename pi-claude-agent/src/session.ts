@@ -1,7 +1,7 @@
 import type { AccountInfo, Options, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { bounded, loggedIn, verifyVersion, type AgentSDK } from "./sdk.ts";
+import { bounded, loggedIn, readUsage, verifyVersion, type AgentSDK } from "./sdk.ts";
 import { ToolBridge } from "./bridge.ts";
 import type { InputContent } from "./history.ts";
 
@@ -23,6 +23,7 @@ export class ClaudeSession {
   private stopping?: Promise<void>;
   private info?: AccountInfo;
   get account(): AccountInfo | undefined { return this.info; }
+  usage(): ReturnType<typeof readUsage> { return readUsage(this.query); }
   readonly ready: Promise<void>;
 
   constructor(sdk: AgentSDK, options: Options, readonly bridge: ToolBridge) {

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  claudeAgentQuotaToSnapshot,
   detectQuotaProvider,
+  quotaProviderForModelProvider,
   fetchQuotaForProvider,
   getCodexCredentials,
   getWindowLabel,
@@ -27,13 +29,31 @@ describe("quota helpers", () => {
     expect(detectQuotaProvider("openai-codex", "off", true)).toBeNull();
   });
 
-  it("detects Claude Agent's external subscription login without Pi OAuth", () => {
-    expect(detectQuotaProvider("claude-agent", "auto", false)).toBe("anthropic");
-    expect(detectQuotaProvider("claude-agent", "auto", true)).toBe("anthropic");
-    expect(detectQuotaProvider("claude-agent", "off", false)).toBeNull();
-    expect(detectQuotaProvider("claude-agent", "codex", false)).toBe("codex");
-    expect(detectQuotaProvider("claude-agent-other", "auto", false)).toBeNull();
-    expect(detectQuotaProvider("anthropic", "auto", false)).toBeNull();
+  it("never maps Claude Agent to a Pi quota source", () => {
+    expect(detectQuotaProvider("claude-agent", "auto", false)).toBeNull();
+    expect(detectQuotaProvider("claude-agent", "auto", true)).toBeNull();
+    expect(detectQuotaProvider("claude-agent", "anthropic", false)).toBe("anthropic");
+    expect(quotaProviderForModelProvider("claude-agent")).toBeNull();
+  });
+
+  it("converts published Claude Agent windows into footer quota, dropping stale and unknown ones", () => {
+    const now = Date.parse("2026-12-12T18:00:00.000Z");
+    const observed = "2026-12-12T17:55:00.000Z";
+    const snapshot = claudeAgentQuotaToSnapshot({ windows: [
+      { kind: "five_hour", utilization: 0.08, known: true, status: "allowed", overage: false, reset: "2026-12-12T20:30:00.000Z", observed },
+      { kind: "seven_day", utilization: 0, known: false, status: "rejected", overage: true, observed },
+      { kind: "seven_day_overage_included", utilization: 0, known: false, status: "", overage: false, observed },
+      { kind: "five_hour", utilization: 0.5, known: true, status: "", overage: false, observed: "2026-12-12T17:00:00.000Z" },
+      { kind: "five_hour", utilization: 0.5, known: true, status: "", overage: false, reset: "2026-12-12T17:59:00.000Z", observed },
+      { kind: "seven_day_opus", utilization: 0.5, known: true, status: "", overage: false, observed },
+    ] }, now);
+    expect(snapshot).toMatchObject({ provider: "Claude", providerId: "anthropic", windows: [
+      { label: "5h", usedPercent: 8, resetsIn: "2h30m" },
+      { label: "Week", usedPercent: 100, resetsIn: undefined },
+    ] });
+    expect(snapshot.windows).toHaveLength(2);
+    expect(claudeAgentQuotaToSnapshot(null, now).windows).toEqual([]);
+    expect(claudeAgentQuotaToSnapshot({ windows: "bad" }, now).windows).toEqual([]);
   });
 
   it("accepts only Codex subscription credentials", () => {

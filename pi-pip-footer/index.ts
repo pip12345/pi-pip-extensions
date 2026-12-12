@@ -7,10 +7,11 @@
  */
 
 import {
+  CLAUDE_AGENT_QUOTA_CHANNEL,
   clampPercent,
+  claudeAgentQuotaToSnapshot,
   detectQuotaProvider,
   fetchQuotaForProvider,
-  getClaudeCodeCredentials,
   quotaAdapters,
   quotaCacheIdentity,
   quotaProviderForModelProvider,
@@ -50,6 +51,22 @@ export default function (pi: ExtensionAPI) {
   let activeUsageIdentity: string | null = null;
   let latestUsage: UsageSnapshot | null = null;
   const usageCache = new Map<string, UsageSnapshot>();
+  // Claude Agent models get quota from pi-claude-agent's published snapshots, not from a fetch:
+  // only Claude Code itself may use its login. The last snapshot is kept even while no session
+  // is active, because the provider publishes only when Claude Code reports new limits.
+  const CLAUDE_AGENT_IDENTITY = "claude-agent";
+  let claudeAgentQuota: unknown = null;
+
+  function showClaudeAgentQuota(): void {
+    const snapshot = claudeAgentQuotaToSnapshot(claudeAgentQuota);
+    latestUsage = snapshot.windows.length ? snapshot : null;
+    requestTokenRender();
+  }
+
+  pi.events?.on?.(CLAUDE_AGENT_QUOTA_CHANNEL, (data: unknown) => {
+    claudeAgentQuota = data;
+    if (sessionActive && activeUsageIdentity === CLAUDE_AGENT_IDENTITY) showClaudeAgentQuota();
+  });
 
   function requestTokenRender(): void {
     tuiRef?.requestRender?.();
@@ -137,12 +154,9 @@ export default function (pi: ExtensionAPI) {
     if (!provider) return null;
     const matchesModelProvider = quotaProviderForModelProvider(model?.provider) === provider;
     const modelBaseUrl = matchesModelProvider && typeof model?.baseUrl === "string" ? model.baseUrl : undefined;
-    const usesClaudeCode = matchesModelProvider && model?.provider?.toLowerCase() === "claude-agent";
-    const credentials = usesClaudeCode
-      ? getClaudeCodeCredentials() ?? null
-      : matchesModelProvider && usingOAuth
-        ? await activeModelCredentials(ctx)
-        : quotaAdapters[provider].getCredentials() ?? null;
+    const credentials = matchesModelProvider && usingOAuth
+      ? await activeModelCredentials(ctx)
+      : quotaAdapters[provider].getCredentials() ?? null;
     return { provider, modelBaseUrl, credentials, identity: quotaCacheIdentity(provider, modelBaseUrl, credentials) };
   }
 
@@ -162,6 +176,12 @@ export default function (pi: ExtensionAPI) {
   async function refreshUsageForModel(ctx: any): Promise<void> {
     if (!sessionActive) return;
     const generation = ++usageGeneration;
+    // Rerun by the refresh timer as well, which drops windows that have gone stale or reset.
+    if (settings.get<QuotaProviderSetting>("quotaProvider", "auto") === "auto" && String(ctx.model?.provider ?? "").toLowerCase() === "claude-agent") {
+      activeUsageIdentity = CLAUDE_AGENT_IDENTITY;
+      showClaudeAgentQuota();
+      return;
+    }
     let target: Awaited<ReturnType<typeof resolveUsageTarget>>;
     try {
       target = await resolveUsageTarget(ctx);

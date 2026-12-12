@@ -8,6 +8,7 @@ import {
 import { ToolBridge } from "./bridge.ts";
 import { fingerprint, inputContent, matches, type ConversationMessage } from "./history.ts";
 import { baseOptions, bounded, IDLE_MS, loadSDK, requireExecutable, type AgentSDK } from "./sdk.ts";
+import type { QuotaTracker } from "./quota.ts";
 import { ClaudeSession } from "./session.ts";
 import { emptyUsage, StreamConverter } from "./stream.ts";
 
@@ -40,6 +41,7 @@ export interface RuntimeDependencies {
   executable?: (env: NodeJS.ProcessEnv) => string;
   cwd?: () => string;
   idleMs?: number;
+  quota?: QuotaTracker;
 }
 
 export class ClaudeRuntime {
@@ -188,6 +190,9 @@ export class ClaudeRuntime {
           entry.model = model.id;
           await bounded(entry.session.ready, options.signal);
         } catch (error) { await bridge.close(); throw error; }
+        // Runs beside the turn and never delays it.
+        const started = entry.session;
+        void this.dependencies.quota?.refresh(() => started.usage());
         tail = messages;
         results = undefined;
       }
@@ -201,6 +206,7 @@ export class ClaudeRuntime {
       else session.begin(inputContent(tail));
       const outcome = await session.readStep(async (message) => {
         await options.onProviderStreamEvent?.(message, model);
+        if (message.type === "rate_limit_event") this.dependencies.quota?.rateLimit(message.rate_limit_info);
         converter!.accept(message);
         return converter!.hasTools;
       }, options.signal);

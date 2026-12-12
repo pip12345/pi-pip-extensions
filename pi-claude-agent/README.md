@@ -39,6 +39,7 @@ Choose a model under `claude-agent`. `/claude-agent status` shows setup instruct
 - HTTP response/header observation is unavailable. `provider_stream_event` exposes SDK events. `before_provider_request` observes a logical SDK request, not Anthropic's private HTTP payload. Replacing that request or injecting a custom `fetch` is rejected. Use transcript hooks or CLI environment settings instead.
 - Requests are labeled with Claude Code's client entrypoint `pi`, replacing the SDK default `sdk-ts` and any value inherited from a parent shell. Claude Code's silent non-streaming and refusal fallbacks are disabled.
 - Shell connection settings such as `ANTHROPIC_BASE_URL` remain available to Claude Code. An explicit Pi model endpoint, API key, or custom request header is passed to the CLI, rather than used to make HTTP calls in Pi.
-- Claude Code-specific `/usage`, teams, auto mode, and memory are not exposed.
+- Plan limits come from Claude Code itself: the rate-limit events it sends during replies, and one usage request when an interactive session starts on (or switches to) a `claude-agent` model. They are published on Pi's event bus for `pi-pip-footer` and listed by `/claude-agent status`. No Pi code reads Claude Code's credentials. The usage request uses an Agent SDK method that Anthropic marks unstable, so its failure only means the limits appear after the first reply.
+- Claude Code-specific teams, auto mode, and memory are not exposed.
 
 The bridge design is adapted from OpenCode's MIT-licensed Claude Agent provider. See `THIRD_PARTY_NOTICES`.

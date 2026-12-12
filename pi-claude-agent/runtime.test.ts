@@ -3,6 +3,9 @@ import { Type } from "typebox";
 import { normalizeContext, type AssistantMessage, type Message, type Model, type ToolResultMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import { ClaudeRuntime, piInstructions } from "./src/runtime.ts";
 import { modelDefinition } from "./src/provider.ts";
+import type { SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
+import { QuotaTracker } from "./src/quota.ts";
+import type { ClaudeAgentQuotaSnapshot as QuotaSnapshot } from "../pip-common/index.ts";
 import { fakeSDK, type Script } from "./testing.ts";
 
 const model: Model<"claude-agent-sdk"> = {
@@ -16,9 +19,9 @@ const result = (id: string, text: string, isError = false): ToolResultMessage =>
 const text = (message: AssistantMessage): string => message.content.filter((part) => part.type === "text").map((part) => part.text).join("");
 const runtimes: ClaudeRuntime[] = [];
 afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.close(); vi.restoreAllMocks(); });
-function setup(script: Script, idleMs = 60_000) {
-  const fake = fakeSDK(script);
-  const runtime = new ClaudeRuntime({ loadSDK: async () => fake.sdk, executable: () => "/test/claude", cwd: () => "/project", idleMs });
+function setup(script: Script, idleMs = 60_000, extra: { quota?: QuotaTracker; usage?: Parameters<typeof fakeSDK>[1] } = {}) {
+  const fake = fakeSDK(script, extra.usage);
+  const runtime = new ClaudeRuntime({ loadSDK: async () => fake.sdk, executable: () => "/test/claude", cwd: () => "/project", idleMs, quota: extra.quota });
   runtimes.push(runtime);
   return { runtime, ...fake };
 }
@@ -40,6 +43,30 @@ describe("Claude Agent runtime", () => {
     expect(answer.usage.cost.total).toBeGreaterThan(0);
     expect(runs[0]!.options).toMatchObject({ tools: [], settingSources: [], skills: [], permissionMode: "dontAsk", verbatimPrompts: true, persistSession: false, effort: "high" });
     expect(runs[0]!.options.systemPrompt).toMatchObject({ preset: "claude_code", append: expect.stringContaining("Follow Pi's rules.") });
+  });
+
+  it("records rate-limit events from a turn and asks for usage once per new Claude Code process", async () => {
+    const published: QuotaSnapshot[] = [];
+    const quota = new QuotaTracker((snapshot) => published.push(snapshot));
+    let answerUsage!: () => void;
+    const usage = vi.fn(() => new Promise<SDKControlGetUsageResponse>((done) => {
+      answerUsage = () => done({ rate_limits_available: true, rate_limits: { seven_day: { utilization: 40, resets_at: null } } } as unknown as SDKControlGetUsageResponse);
+    }));
+    const { runtime } = setup((run) => {
+      run.emit({ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "five_hour", utilization: 0.25 } });
+      run.reply("ok"); run.result();
+    }, 60_000, { quota, usage });
+    // The usage answer is held back: the turn must finish without it.
+    expect((await runtime.stream(model, context([user("one")]), options).result()).stopReason).toBe("stop");
+    expect(quota.snapshot().windows).toMatchObject([{ kind: "five_hour", utilization: 0.25 }]);
+    answerUsage();
+    await vi.waitFor(() => expect(published.at(-1)?.windows).toHaveLength(2));
+    expect(usage).toHaveBeenCalledTimes(1);
+    // An unrelated history starts a new Claude Code process, which asks again.
+    const second = runtime.stream(model, context([user("two")]), options).result();
+    await vi.waitFor(() => expect(usage).toHaveBeenCalledTimes(2));
+    answerUsage();
+    expect((await second).stopReason).toBe("stop");
   });
 
   it("appends Pi's prompt sections without Pi's preamble identity", () => {

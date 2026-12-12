@@ -7,9 +7,11 @@ import { Type } from "typebox";
 import { createModels, InMemoryModelsStore, normalizeContext, type Message } from "@earendil-works/pi-ai";
 import { authenticated, baseOptions, executable, loadSDK, loggedIn, probe, requireExecutable, verifyVersion } from "./src/sdk.ts";
 import { ClaudeRuntime } from "./src/runtime.ts";
+import { QuotaTracker } from "./src/quota.ts";
 import { createClaudeProvider, modelDefinition } from "./src/provider.ts";
 import { createMockCtx, createMockPi, emitEvent, runCommand } from "../pip-common/testing.ts";
 import extension from "./index.ts";
+import { CLAUDE_AGENT_QUOTA_CHANNEL } from "../pip-common/index.ts";
 
 const fixture = resolve(import.meta.dirname, "fixtures/claude.js");
 
@@ -52,14 +54,18 @@ describe("Claude Agent setup", () => {
     const store = new InMemoryModelsStore();
     await store.write("claude-agent", { models: [modelDefinition({ value: "sonnet", displayName: "Sonnet", description: "" }, false)] });
     const runtime = new ClaudeRuntime();
+    const quota = new QuotaTracker(() => {});
+    quota.rateLimit({ status: "allowed", rateLimitType: "five_hour", utilization: 0.5 });
     const models = createModels({ modelsStore: store, authContext: { env: async (name) => name === "PI_CLAUDE_PATH" ? fixture : undefined, fileExists: async () => true } });
-    models.setProvider(createClaudeProvider(runtime, () => process.cwd()));
+    models.setProvider(createClaudeProvider(runtime, () => process.cwd(), quota));
     try {
       await models.refresh({ allowNetwork: false });
       expect(models.getModels("claude-agent")).toHaveLength(1);
       expect(await models.getAvailable("claude-agent")).toHaveLength(1);
+      expect(quota.snapshot().windows).toHaveLength(1);
       vi.stubEnv("CLAUDE_FIXTURE_LOGGED_OUT", "1");
       expect(await models.getAvailable("claude-agent")).toEqual([]);
+      expect(quota.snapshot().windows).toEqual([]);
       expect(models.getModels("claude-agent")).toHaveLength(1);
       vi.stubEnv("CLAUDE_FIXTURE_LOGGED_OUT", undefined);
       expect(await models.getAvailable("claude-agent")).toHaveLength(1);
@@ -132,6 +138,35 @@ describe("Claude Agent setup", () => {
     await emitEvent(pi, "session_shutdown");
   });
 
+  it("starts the quota usage call only for an interactive session on a claude-agent model", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "pi-claude-startup-"));
+    const log = join(directory, "calls");
+    vi.stubEnv("PI_CLAUDE_PATH", fixture);
+    vi.stubEnv("CLAUDE_FIXTURE_AUTH_LOG", log);
+    const calls = () => { try { return readFileSync(log, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+    const ctx = (mode: string, hasUI: boolean, provider: string) => ({ ...createMockCtx({ cwd: directory }), mode, hasUI, model: { provider } });
+    const pi = createMockPi(); extension(pi as any);
+    const published: any[] = [];
+    pi.events.on(CLAUDE_AGENT_QUOTA_CHANNEL, (data) => published.push(data));
+    try {
+      await emitEvent(pi, "session_start", {}, ctx("tui", true, "anthropic"));
+      await emitEvent(pi, "session_start", {}, ctx("rpc", true, "claude-agent"));
+      await emitEvent(pi, "session_start", {}, ctx("print", false, "claude-agent"));
+      await emitEvent(pi, "model_select", { model: { provider: "claude-agent" } }, ctx("tui", true, "claude-agent"));
+      // The real SDK sends the usage control request to the fixture, which answers like Claude Code.
+      await vi.waitFor(() => expect(published.at(-1)?.windows).toMatchObject([{ kind: "five_hour", utilization: 0.08 }, { kind: "seven_day", utilization: 0.04 }]), { timeout: 10_000 });
+      const status = createMockCtx();
+      await runCommand(pi, "claude-agent", "status", status);
+      expect(status.ui.notifications[0].message).toContain("five_hour: 8% used");
+      // The auth check is asynchronous, so only the final count proves the earlier sessions started nothing.
+      expect(calls()).toBe(1);
+    } finally {
+      await emitEvent(pi, "session_shutdown");
+      vi.unstubAllEnvs();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 15_000);
+
   it("rejects the removed refresh subcommand without refreshing catalogs", async () => {
     const pi = createMockPi(); extension(pi as any);
     const ctx = createMockCtx();
@@ -153,7 +188,8 @@ describe("real Anthropic SDK subprocess contract (no network or login)", () => {
   }, 15_000);
 
   it("passes real SDK MCP calls through Pi's tool boundary and continues the same subprocess", async () => {
-    const runtime = new ClaudeRuntime({ executable: () => fixture });
+    const quota = new QuotaTracker(() => {});
+    const runtime = new ClaudeRuntime({ executable: () => fixture, quota });
     try {
       const model = modelDefinition({ value: "sonnet", displayName: "Sonnet", description: "", supportedEffortLevels: ["high"] }, false);
       const messages: Message[] = [{ role: "system", content: "Pi instructions", toolsAdded: [{ name: "read", description: "Read a file", parameters: Type.Object({ path: Type.String() }) }], timestamp: 0 }, { role: "user", content: "read example", timestamp: 1 }];
@@ -168,6 +204,8 @@ describe("real Anthropic SDK subprocess contract (no network or login)", () => {
       messages.push(second, { role: "user", content: "next turn", timestamp: 3 });
       const third = await runtime.stream(model, normalizeContext({ messages }), options).result();
       expect(third.content).toEqual([{ type: "text", text: "native SDK response 🦊" }]);
+      // unifiedWindows reaches the tracker through the real SDK's message stream.
+      expect(quota.snapshot().windows).toMatchObject([{ kind: "five_hour", utilization: 0.08 }, { kind: "seven_day", utilization: 0.04 }]);
     } finally { await runtime.close(); }
   }, 15_000);
 

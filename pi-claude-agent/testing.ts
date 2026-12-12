@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { Options, Query, SDKMessage, SDKUserMessage, SDKControlInitializeResponse } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, Query, SDKMessage, SDKUserMessage, SDKControlGetUsageResponse, SDKControlInitializeResponse } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentSDK } from "./src/sdk.ts";
 
 export class Queue<T> {
@@ -34,13 +34,14 @@ export class FakeRun {
   apiCalls = 0;
   readonly models: string[] = [];
 
-  constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>, script: Script) {
+  constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>, script: Script, usage?: () => Promise<SDKControlGetUsageResponse>) {
     const ready = this.initialize();
     this.ready = ready;
     this.query = Object.assign(this.events[Symbol.asyncIterator](), {
       initializationResult: () => this.ready,
       setModel: async (model?: string) => { if (model) this.models.push(model); },
       getContextUsage: async () => ({ rawMaxTokens: 1_000_000 }),
+      ...(usage ? { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: usage } : {}),
       interrupt: async () => {
         this.interrupts++;
         this.result();
@@ -111,12 +112,13 @@ export class FakeRun {
   }
 }
 
-export function fakeSDK(script: Script) {
+// `usage` answers the SDK's experimental usage request. Without it the fake query lacks the method, as an SDK that removed it would.
+export function fakeSDK(script: Script, usage?: () => Promise<SDKControlGetUsageResponse>) {
   const runs: FakeRun[] = [];
   const sdk: AgentSDK = {
     query: ({ options = {}, prompt }) => {
       if (typeof prompt === "string") throw new Error("Expected streaming input");
-      const run = new FakeRun(options, prompt, script);
+      const run = new FakeRun(options, prompt, script, usage);
       runs.push(run);
       return run.query;
     },

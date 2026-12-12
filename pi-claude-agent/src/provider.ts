@@ -1,6 +1,7 @@
 import { createProvider, type Model, type ModelThinkingLevel, type Provider, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { authenticated, baseOptions, executable, loadSDK, probe, requireExecutable, type DiscoveredModel } from "./sdk.ts";
+import type { QuotaTracker } from "./quota.ts";
 import { ClaudeRuntime } from "./runtime.ts";
 
 export const PROVIDER_ID = "claude-agent";
@@ -26,7 +27,7 @@ export function modelDefinition(model: DiscoveredModel, priced: boolean): Model<
   };
 }
 
-export function createClaudeProvider(runtime: ClaudeRuntime, cwd: () => string): Provider {
+export function createClaudeProvider(runtime: ClaudeRuntime, cwd: () => string, quota?: QuotaTracker): Provider {
   return createProvider({
     id: PROVIDER_ID,
     name: "Claude Agent",
@@ -41,7 +42,12 @@ export function createClaudeProvider(runtime: ClaudeRuntime, cwd: () => string):
           const env = path ? { PI_CLAUDE_PATH: path } : undefined;
           const cliEnv = { ...process.env, ...env };
           const cli = executable(cliEnv);
-          if (!cli || !await authenticated(cli, cwd(), cliEnv, signal)) return undefined;
+          if (!cli) return undefined;
+          if (!await authenticated(cli, cwd(), cliEnv, signal)) {
+            // Quota windows belong to the account that signed out.
+            quota?.clear();
+            return undefined;
+          }
           return { auth: {}, env, source: "Claude Code external login" };
         },
       },
