@@ -1,4 +1,5 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
+import { isDeepStrictEqual } from "node:util";
 import {
   clampThinkingLevel, createAssistantMessageEventStream, getCurrentSystemMessage, getCurrentTools, getSystemMessageText,
   type Api, type AssistantMessage, type AssistantMessageEventStream, type Model,
@@ -144,9 +145,12 @@ export class ClaudeRuntime {
       // This is a logical SDK request, not the private HTTP payload produced by Claude Code.
       // HTTP response/header hooks cannot run because the SDK owns that transport.
       const payload = { model: model.id, systemPrompt: system, messages, tools, effort, maxTokens: options.maxTokens };
-      const originalPayload = JSON.stringify(payload);
+      // Hooks may return an equal copy (hosts that pass hook results across a process boundary always do),
+      // so compare content, ignoring key order and undefined fields. Any real change is still rejected.
+      const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value) ?? "null");
+      const originalPayload = plain(payload);
       const replacement = await options.onPayload?.(payload, model);
-      if ((replacement !== undefined && replacement !== payload) || JSON.stringify(payload) !== originalPayload) throw new Error("Claude Agent does not support replacing SDK request payloads. Change the transcript or provider environment instead.");
+      if ((replacement !== undefined && !isDeepStrictEqual(plain(replacement), originalPayload)) || !isDeepStrictEqual(plain(payload), originalPayload)) throw new Error("Claude Agent does not support replacing SDK request payloads. Change the transcript or provider environment instead.");
       const launch = JSON.stringify([path, this.cwd, launchOptions.env, system, model.id, thinking, effort, tools]);
       let tail = messages.slice(entry.history.length);
       let results: ToolResultMessage[] | undefined;

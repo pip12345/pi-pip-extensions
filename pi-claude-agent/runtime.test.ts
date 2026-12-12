@@ -187,6 +187,17 @@ describe("Claude Agent runtime", () => {
     expect(runs).toHaveLength(0);
   });
 
+  it("accepts an equal payload copy with reordered keys but rejects in-place changes", async () => {
+    const { runtime, runs } = setup((run) => { run.reply("answer"); run.result(); });
+    const reorder = (value: unknown): unknown => Array.isArray(value) ? value.map(reorder)
+      : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([key, entry]) => [key, reorder(entry)])) : value;
+    const copied = await runtime.stream(model, context([user("one")]), { ...options, onPayload: (payload) => reorder(payload) }).result();
+    expect(copied.stopReason, copied.errorMessage).toBe("stop");
+    expect(runs).toHaveLength(1);
+    const mutated = await runtime.stream(model, context([user("two")]), { ...options, sessionId: "other", onPayload: (payload) => { (payload as { model: string }).model = "different"; return undefined; } }).result();
+    expect(mutated.errorMessage).toContain("does not support replacing");
+  });
+
   it("closes idle sessions and reconstructs the next request from Pi history", async () => {
     const { runtime, runs } = setup((run) => { run.reply("answer"); run.result(); }, 10);
     const first = user("one");
