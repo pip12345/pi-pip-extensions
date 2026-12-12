@@ -24,7 +24,11 @@ export function isSessionEntry(record: SessionRecord): record is SessionEntry {
 }
 
 export function parseSessionFile(path: string): ParsedSessionFile {
-  const raw = readFileSync(path, "utf8")
+  return parseSessionText(readFileSync(path, "utf8"));
+}
+
+export function parseSessionText(text: string): ParsedSessionFile {
+  const raw = text
     .split("\n")
     .filter((line) => line.trim().length > 0)
     .map((line) => JSON.parse(line)) as SessionRecord[];
@@ -52,6 +56,22 @@ export function writeSessionRecordsAtomic(path: string, records: SessionRecord[]
   }
 }
 
+/**
+ * Replaces the file with `next` only while it still holds exactly `expected`, and returns whether it did.
+ * The comparison runs after the new content is staged, so the unguarded window is only the final rename.
+ */
+export function replaceSessionTextIfUnchanged(path: string, expected: string, next: string): boolean {
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(tmp, next, { mode: statSync(path).mode & 0o777 });
+    if (readFileSync(path, "utf8") !== expected) return false;
+    renameSync(tmp, path);
+    return true;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
 export function writeSessionFileAtomic(path: string, file: Pick<ParsedSessionFile, "header" | "entries">): void {
   writeSessionRecordsAtomic(path, [file.header, ...file.entries]);
 }
@@ -74,7 +94,7 @@ function safeName(value: string): string {
   return value.replace(/[^a-zA-Z0-9_.-]+/g, "-").slice(0, 80) || "session";
 }
 
-export function backupSessionFile(path: string, reason: string, options: { backupDir?: string; now?: number } = {}): string {
+function newBackupPath(path: string, reason: string, options: { backupDir?: string; now?: number }): string {
   const backupDir = options.backupDir ?? ensurePipSubdir("backup", "undo-redo");
   mkdirSync(backupDir, { recursive: true });
   let out = join(backupDir, `${timestampForBackup(options.now)}-${safeName(basename(path))}-${safeName(reason)}.jsonl`);
@@ -82,7 +102,19 @@ export function backupSessionFile(path: string, reason: string, options: { backu
   while (existsSync(out)) {
     out = join(backupDir, `${timestampForBackup(options.now)}-${safeName(basename(path))}-${safeName(reason)}-${counter++}.jsonl`);
   }
+  return out;
+}
+
+export function backupSessionFile(path: string, reason: string, options: { backupDir?: string; now?: number } = {}): string {
+  const out = newBackupPath(path, reason, options);
   copyFileSync(path, out);
+  return out;
+}
+
+/** Backs up the given content of the session file at `path`, such as the bytes a rewrite was based on. */
+export function backupSessionText(path: string, text: string, reason: string, options: { backupDir?: string; now?: number } = {}): string {
+  const out = newBackupPath(path, reason, options);
+  writeFileSync(out, text, { mode: 0o600 });
   return out;
 }
 

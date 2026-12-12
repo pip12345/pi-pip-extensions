@@ -41,6 +41,7 @@ A subagent starts like a normal pi session in the same working directory. It loa
 - `pi-stats`: it would count subagent usage a second time.
 - `pi-prompt-profiles`: the parent's working style is not the subagent's prompt.
 - `pi-question`: subagents have no UI to answer questions.
+- `pi-undo-redo`: a subagent's prompt would clear the parent's `/redo` history.
 
 Pi's built-in MCP, `codemode`, and `tool_search` support is loaded, so configured MCP servers work in subagents. Each subagent connects to the servers while it runs and disconnects when it finishes. Project resources and project MCP servers load only when the parent project is trusted.
 

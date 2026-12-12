@@ -22,8 +22,10 @@ import { parseModelRef } from "./model-ref.ts";
  * - pi-stats: records usage from the session it runs in, so it would count child usage twice.
  * - pi-prompt-profiles: the parent's working style is not the child agent's system prompt.
  * - pi-question: children run without a UI, so a question would fail or never get an answer.
+ * - pi-undo-redo: its redo history is shared by every session in the process, and a child's prompt
+ *   would clear the parent's. Children have no use for /undo.
  */
-export const CHILD_EXTENSION_DENYLIST: ReadonlySet<string> = new Set(["pi-subagents", "pi-stats", "pi-prompt-profiles", "pi-question"]);
+export const CHILD_EXTENSION_DENYLIST: ReadonlySet<string> = new Set(["pi-subagents", "pi-stats", "pi-prompt-profiles", "pi-question", "pi-undo-redo"]);
 
 /** An extension's package is the directory holding its entry file, e.g. `pi-stats/index.ts`. */
 export function childExtensionAllowed(extension: { path?: string; resolvedPath?: string }): boolean {

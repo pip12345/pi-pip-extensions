@@ -129,6 +129,7 @@ export function createMockCtx(options: any = {}) {
   const ctx: any = {
     cwd: options.cwd ?? process.cwd(),
     hasUI: options.hasUI ?? true,
+    mode: options.mode,
     model: options.model,
     signal: options.signal,
     sessionManager: options.sessionManager ?? createMockSessionManager(entries, options.leafId),

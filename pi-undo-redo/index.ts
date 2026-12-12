@@ -1,8 +1,6 @@
 import { rmSync } from "node:fs";
 
 import {
-  backupSessionFile,
-  cleanupBackups,
   ensurePipSubdir,
   hasExternalChildren,
   hashSessionRecords,
@@ -11,14 +9,15 @@ import {
   parseSessionFile,
   parentIdOf,
   pipPath,
+  readSessionSnapshot,
   registerSettingsSection,
+  rewriteSession,
   sessionHeaderLeafValues,
   setSessionHeaderLeaf,
   settingsFor,
   type ScopedSettings,
   setting,
   textFromContent,
-  writeSessionRecordsAtomic,
   type ParsedSessionFile,
   type SessionEntry,
   type SessionRecord,
@@ -188,14 +187,8 @@ export function planUndo(branch: SessionEntry[], allEntries: SessionEntry[], cur
   return { target, tail, previousLeafId, restoredLeafId: currentLeafId, promptText: promptText(target, allEntries) };
 }
 
-function backupAndCleanup(sessionFile: string, reason: string): void {
-  const dir = ensurePipSubdir("backup", "undo-redo");
-  backupSessionFile(sessionFile, reason, { backupDir: dir });
-  cleanupBackups(dir, backupOptions());
-}
-
-async function replaceCurrentSession(ctx: Ctx, sessionFile: string, withSession?: (ctx: Ctx) => Promise<void> | void): Promise<void> {
-  await ctx.switchSession(sessionFile, { withSession });
+function rewriteOptions(reason: string, withSession: (ctx: Ctx) => Promise<void> | void) {
+  return { reason, backupDir: ensurePipSubdir("backup", "undo-redo"), cleanup: backupOptions(), withSession };
 }
 
 function removeTail(file: ParsedSessionFile, tail: SessionEntry[], previousLeafId: string | null): SessionRecord[] {
@@ -221,14 +214,18 @@ async function undo(ctx: Ctx, settings: ScopedSettings) {
 
   const branch = ctx.sessionManager.getBranch();
   const currentLeafId = ctx.sessionManager.getLeafId();
-  const file = parseSessionFile(sessionFile);
+  const snapshot = readSessionSnapshot(sessionFile, currentLeafId ?? null);
+  const file = snapshot.file;
   const fileLeafValues = sessionHeaderLeafValues(file.header);
   if (fileLeafValues.some((fileLeaf) => fileLeaf !== currentLeafId)) throw new Error("Cannot undo: session file is out of sync.");
   const plan = planUndo(branch, file.entries, currentLeafId);
   const nextRecords = removeTail(file, plan.tail, plan.previousLeafId);
 
-  backupAndCleanup(sessionFile, "undo");
-  writeSessionRecordsAtomic(sessionFile, nextRecords);
+  await rewriteSession(ctx, snapshot, nextRecords, rewriteOptions("undo", async (newCtx) => {
+    newCtx.ui.setEditorText(plan.promptText);
+    newCtx.ui.notify(`Undid latest prompt. Use /redo to restore it.`, "info");
+  }));
+  // Recorded only after the switch succeeded. A cancelled undo leaves nothing to redo.
   pushRedoSlot({
     sessionFile,
     promptText: plan.promptText,
@@ -238,10 +235,6 @@ async function undo(ctx: Ctx, settings: ScopedSettings) {
     beforeUndoRecords: clone(file.raw),
     afterUndoHash: hashSessionRecords(nextRecords),
     createdAt: Date.now(),
-  });
-  await replaceCurrentSession(ctx, sessionFile, async (newCtx) => {
-    newCtx.ui.setEditorText(plan.promptText);
-    newCtx.ui.notify(`Undid latest prompt. Use /redo to restore it.`, "info");
   });
 }
 
@@ -256,20 +249,18 @@ async function redo(ctx: Ctx, settings: ScopedSettings) {
     return ctx.ui.notify("Cannot redo: session changed.", "warning");
   }
 
-  const file = parseSessionFile(sessionFile);
-  if (hashSessionRecords(file.raw) !== slot.afterUndoHash) {
+  const snapshot = readSessionSnapshot(sessionFile, ctx.sessionManager.getLeafId() ?? null);
+  if (hashSessionRecords(snapshot.file.raw) !== slot.afterUndoHash) {
     clearRedoStack();
     return ctx.ui.notify("Cannot redo: session changed.", "warning");
   }
 
-  const poppedSlot = popRedoSlot();
-  if (!poppedSlot) return ctx.ui.notify("Nothing to redo.", "info");
-  const nextRecords = restoreTail(file, poppedSlot);
-  backupAndCleanup(sessionFile, "redo");
-  writeSessionRecordsAtomic(sessionFile, nextRecords);
-  await replaceCurrentSession(ctx, sessionFile, async (newCtx) => {
+  const nextRecords = restoreTail(snapshot.file, slot);
+  await rewriteSession(ctx, snapshot, nextRecords, rewriteOptions("redo", async (newCtx) => {
     newCtx.ui.notify("Redid latest undone prompt.", "info");
-  });
+  }));
+  // Removed only after the switch succeeded, so a cancelled redo can be tried again.
+  popRedoSlot();
 }
 
 export default function undoRedoExtension(pi: ExtensionAPI) {
@@ -302,7 +293,8 @@ export default function undoRedoExtension(pi: ExtensionAPI) {
       try {
         await redo(ctx, settings);
       } catch (error) {
-        clearRedoStack();
+        // Keep the redo entry. A failed or cancelled redo leaves the file as it was, and the next /redo
+        // re-checks the file against the entry before using it.
         ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning");
       }
     },

@@ -1,6 +1,6 @@
 import { createProvider, type Model, type ModelThinkingLevel, type Provider, type ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import { authenticated, baseOptions, executable, loadSDK, probe, requireExecutable, type DiscoveredModel } from "./sdk.ts";
+import { authenticated, baseOptions, executable, loadSDK, priced, probe, requireExecutable, type DiscoveredModel } from "./sdk.ts";
 import type { QuotaTracker } from "./quota.ts";
 import { ClaudeRuntime } from "./runtime.ts";
 
@@ -57,8 +57,7 @@ export function createClaudeProvider(runtime: ClaudeRuntime, cwd: () => string, 
       const path = requireExecutable(env);
       const sdk = await loadSDK();
       const found = await probe(sdk, baseOptions(path, cwd(), env), context.signal);
-      const priced = !env.ANTHROPIC_BASE_URL && found.account.apiProvider === "firstParty" && !!found.account.apiKeySource;
-      return found.models.map((model) => modelDefinition(model, priced));
+      return found.models.map((model) => modelDefinition(model, priced(found.account, env)));
     },
     api: {
       stream: (model, context, options) => runtime.stream(model, context, options),

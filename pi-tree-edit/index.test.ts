@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSessionContext, SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
@@ -15,6 +15,78 @@ const SUMMARY_USAGE = { input: 30, output: 6, cacheRead: 0, cacheWrite: 0, total
 function summaryResponse(text: string) {
   return { role: "assistant", content: [{ type: "text", text }], stopReason: "stop", usage: SUMMARY_USAGE };
 }
+
+function sessionLines(...entries: object[]): string {
+  return [{ type: "session", id: "session-test" }, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
+}
+
+function treeMessage(id: string, parentId: string | null, role: "user" | "assistant", text: string) {
+  return { type: "message", id, parentId, timestamp: "2026-01-01T00:00:00.000Z", message: { role, content: [{ type: "text", text }] } };
+}
+
+// Opens the tree editor on a three-message session, cuts the selected entry so the draft is dirty, and
+// saves. `whileOpen` runs while the editor is shown, standing in for anything else that touches the session.
+async function saveTreeEdit(options: { whileOpen?: (sessionFile: string) => void; switchSession?: (file: string, opts: any) => Promise<any> } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "tree-edit-transaction-"));
+  const sessionFile = join(dir, "session.jsonl");
+  const original = sessionLines(treeMessage("u1", null, "user", "one"), treeMessage("a1", "u1", "assistant", "reply"), treeMessage("u2", "a1", "user", "two"));
+  writeFileSync(sessionFile, original);
+  const notifications: Array<{ message: string; level?: string }> = [];
+  const pi = createMockPi();
+  treeEdit(pi as any);
+  const ctx: any = {
+    waitForIdle: async () => undefined,
+    switchSession: options.switchSession ?? (async (_file: string, opts: any) => opts.withSession({ navigateTree: async () => undefined, ui: { notify: () => undefined } })),
+    sessionManager: { getSessionFile: () => sessionFile, getLeafId: () => "u2" },
+    ui: {
+      custom: async (factory: any) => {
+        let result: any;
+        const theme = { fg: (_name: string, text: string) => text, bg: (_name: string, text: string) => text, bold: (text: string) => text };
+        const component = factory({ requestRender() {} }, theme, undefined, (value: any) => { result = value; }) as any;
+        options.whileOpen?.(sessionFile);
+        component.handleInput("c");
+        component.handleInput("q");
+        return result;
+      },
+      select: async () => "Save and quit",
+      notify: (message: string, level?: string) => { notifications.push({ message, level }); },
+    },
+  };
+  try {
+    let error: unknown;
+    try { await runCommand(pi, "tree-edit", "", ctx); } catch (caught) { error = caught; }
+    return { original, after: readFileSync(sessionFile, "utf8"), notifications, error };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("pi-tree-edit save transaction", () => {
+  it("saves a dirty draft when nothing else touched the session", async () => {
+    const { original, after, error } = await saveTreeEdit();
+    expect(error).toBeUndefined();
+    expect(after).not.toBe(original);
+  });
+
+  it("refuses to overwrite entries appended while the editor was open", async () => {
+    const appended = JSON.stringify(treeMessage("a2", "u2", "assistant", "background turn")) + "\n";
+    const { original, after, notifications } = await saveTreeEdit({ whileOpen: (file) => appendFileSync(file, appended) });
+    expect(after).toBe(original + appended);
+    expect(notifications.at(-1)?.message).toMatch(/changed/i);
+  });
+
+  it("restores the session file when the session switch is cancelled", async () => {
+    const { original, after, error } = await saveTreeEdit({ switchSession: async () => ({ cancelled: true }) });
+    expect(after).toBe(original);
+    expect(String(error)).toMatch(/cancelled/i);
+  });
+
+  it("restores the session file when the switch fails before the new session is bound", async () => {
+    const { original, after, error } = await saveTreeEdit({ switchSession: async () => { throw new Error("switch failed"); } });
+    expect(after).toBe(original);
+    expect(String(error)).toContain("switch failed");
+  });
+});
 
 describe("pi-tree-edit", () => {
   it("registers the tree-edit command", () => {

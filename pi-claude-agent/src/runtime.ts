@@ -8,7 +8,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { ToolBridge } from "./bridge.ts";
 import { conversation, inputContent, type ConversationMessage, type InputContent } from "./history.ts";
-import { baseOptions, bounded, IDLE_MS, loadSDK, requireExecutable, type AgentSDK } from "./sdk.ts";
+import { baseOptions, bounded, IDLE_MS, loadSDK, priced, requireExecutable, type AgentSDK } from "./sdk.ts";
 import type { QuotaTracker } from "./quota.ts";
 import { ClaudeSession } from "./session.ts";
 import { claudeSessionFiles, fileRecords, RECORD_MAX_AGE_MS, type ClaudeSessionFiles, type RecordStore, type StoredRecord } from "./store.ts";
@@ -295,8 +295,7 @@ export class ClaudeRuntime {
       }
       const live = entry.live;
       const session = live.session;
-      const costModel = !env.ANTHROPIC_BASE_URL && session.account?.apiProvider === "firstParty" && session.account.apiKeySource
-        ? model : { ...model, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+      const costModel = priced(session.account, env) ? model : { ...model, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
       converter = new StreamConverter(output, stream, costModel, session.bridge);
       output.providerThinkingLevel = effort;
       stream.push({ type: "start", partial: output });

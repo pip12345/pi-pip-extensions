@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
@@ -267,6 +267,39 @@ describe("pi-undo-redo", () => {
     const ctx = ctxFor(path, entries);
     await runCommand(pi, "undo", "", ctx);
     expect((ctx.ui as any).notifications.at(-1).message).toContain("out of sync");
+  });
+
+  it("restores the session file and keeps no redo entry when the undo switch is cancelled", async () => {
+    __test.setRedoStack([]);
+    const entries = [user("u1", null, "one"), assistant("a1", "u1")];
+    const path = tempSession(entries);
+    const original = readFileSync(path, "utf8");
+    const pi = createMockPi();
+    undoRedo(pi as any);
+    const ctx = ctxFor(path, entries);
+    ctx.switchSession = vi.fn(async () => ({ cancelled: true }));
+    await runCommand(pi, "undo", "", ctx);
+    expect(readFileSync(path, "utf8")).toBe(original);
+    expect(__test.redoSlot()).toBeUndefined();
+    expect(ctx.ui.editorText).toBe("");
+    expect(ctx.ui.notifications.at(-1).message).toMatch(/cancelled/i);
+  });
+
+  it("restores the session file and keeps the redo entry when the redo switch is cancelled", async () => {
+    __test.setRedoStack([]);
+    const entries = [user("u1", null, "one"), assistant("a1", "u1")];
+    const path = tempSession(entries);
+    const pi = createMockPi();
+    undoRedo(pi as any);
+    await runCommand(pi, "undo", "", ctxFor(path, entries));
+    const afterUndo = readFileSync(path, "utf8");
+    const redoCtx = ctxFor(path, []);
+    redoCtx.switchSession = vi.fn(async () => ({ cancelled: true }));
+    await runCommand(pi, "redo", "", redoCtx);
+    expect(readFileSync(path, "utf8")).toBe(afterUndo);
+    expect(__test.redoSlot()).toBeTruthy();
+    await runCommand(pi, "redo", "", ctxFor(path, []));
+    expect(parseSessionFile(path).entries.map((entry) => entry.id)).toEqual(["u1", "a1"]);
   });
 
   it("expires redo on normal input but not /redo", async () => {

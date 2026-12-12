@@ -4,7 +4,7 @@ Interactive opencode-style `question` tool for pi.
 
 ## Tool
 
-`question` asks one or more structured questions and waits for the user to answer. It is exposed directly to the model, not to codemode scripts.
+`question` asks one or more structured questions and waits for the user to answer. It is exposed directly to the model, not to codemode scripts. The tool is offered only in the interactive terminal UI. Print, JSON and RPC sessions don't get it, because nothing there can answer the question.
 
 ```ts
 {

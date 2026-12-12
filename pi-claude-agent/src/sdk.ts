@@ -71,6 +71,13 @@ export function verifyVersion(version: string | undefined): void {
   }
 }
 
+// Cost is shown at Anthropic's API prices for every first-party login, subscriptions included, as Pi's
+// own anthropic provider does. For a subscription it is an API-equivalent estimate, not a charge. Cloud
+// backends (Bedrock, Vertex, Foundry) and custom base URLs bill at other prices, so they get no estimate.
+export function priced(account: AccountInfo | undefined, env: NodeJS.ProcessEnv): boolean {
+  return !env.ANTHROPIC_BASE_URL && account?.apiProvider === "firstParty";
+}
+
 export function loggedIn(account: AccountInfo): boolean {
   return (account.tokenSource !== "none" && (!!account.tokenSource || !!account.subscriptionType || !!account.email))
     || !!account.apiKeySource || (!!account.apiProvider && account.apiProvider !== "firstParty");
