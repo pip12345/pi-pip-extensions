@@ -8,6 +8,7 @@ import { createModels, InMemoryModelsStore, normalizeContext, type Message } fro
 import { authenticated, baseOptions, executable, loadSDK, loggedIn, probe, requireExecutable, verifyVersion } from "./src/sdk.ts";
 import { ClaudeRuntime } from "./src/runtime.ts";
 import { QuotaTracker } from "./src/quota.ts";
+import { memoryRecords } from "./src/store.ts";
 import { createClaudeProvider, modelDefinition } from "./src/provider.ts";
 import { createMockCtx, createMockPi, emitEvent, runCommand } from "../pip-common/testing.ts";
 import extension from "./index.ts";
@@ -189,7 +190,8 @@ describe("real Anthropic SDK subprocess contract (no network or login)", () => {
 
   it("passes real SDK MCP calls through Pi's tool boundary and continues the same subprocess", async () => {
     const quota = new QuotaTracker(() => {});
-    const runtime = new ClaudeRuntime({ executable: () => fixture, quota });
+    const sessions = { exists: async () => false, fork: async () => undefined, remove: async () => {} };
+    const runtime = new ClaudeRuntime({ executable: () => fixture, quota, records: memoryRecords(), sessions });
     try {
       const model = modelDefinition({ value: "sonnet", displayName: "Sonnet", description: "", supportedEffortLevels: ["high"] }, false);
       const messages: Message[] = [{ role: "system", content: "Pi instructions", toolsAdded: [{ name: "read", description: "Read a file", parameters: Type.Object({ path: Type.String() }) }], timestamp: 0 }, { role: "user", content: "read example", timestamp: 1 }];
