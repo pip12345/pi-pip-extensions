@@ -388,6 +388,7 @@ describe("child extension denylist", () => {
     expect(childExtensionAllowed({ path: "/x/extensions-pip/pi-subagents/index.ts" })).toBe(false);
     expect(childExtensionAllowed({ path: "/x/extensions-pip/pi-question/index.ts" })).toBe(false);
     expect(childExtensionAllowed({ path: "/x/extensions-pip/pi-prompt-profiles/index.ts" })).toBe(false);
+    expect(childExtensionAllowed({ path: "/x/extensions-pip/pi-undo-redo/index.ts" })).toBe(false);
     expect(childExtensionAllowed({ path: "/x/pi-subagents/node_modules/pip-common/index.ts" })).toBe(true);
     expect(childExtensionAllowed({ path: "/x/extensions-pip/pi-secrets-guard/index.ts" })).toBe(true);
     expect(childExtensionAllowed({ path: "builtin:mcp" })).toBe(true);
