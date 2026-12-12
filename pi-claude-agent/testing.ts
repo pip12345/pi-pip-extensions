@@ -32,13 +32,14 @@ export class FakeRun {
   closed = false;
   interrupts = 0;
   apiCalls = 0;
+  readonly models: string[] = [];
 
   constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>, script: Script) {
     const ready = this.initialize();
     this.ready = ready;
     this.query = Object.assign(this.events[Symbol.asyncIterator](), {
       initializationResult: () => this.ready,
-      setModel: async () => {},
+      setModel: async (model?: string) => { if (model) this.models.push(model); },
       getContextUsage: async () => ({ rawMaxTokens: 1_000_000 }),
       interrupt: async () => {
         this.interrupts++;

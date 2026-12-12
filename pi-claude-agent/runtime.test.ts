@@ -120,6 +120,32 @@ describe("Claude Agent runtime", () => {
     expect(runs[1]!.closed).toBe(true);
   });
 
+  it("switches models on the live session instead of rebuilding", async () => {
+    const { runtime, runs } = setup((run) => { run.reply("answer"); run.result(); });
+    const first = user("one");
+    const answer = await runtime.stream(model, context([first]), options).result();
+    const opus = { ...model, id: "opus" };
+    await runtime.stream(opus, context([first, answer, user("two")]), options).result();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]!.models).toEqual(["opus"]);
+    expect(runs[0]!.inputs[1]!.message.content).toEqual([{ type: "text", text: "two" }]);
+  });
+
+  it("restarts instead of switching models while a tool turn is parked", async () => {
+    const { runtime, runs } = setup(async (run) => {
+      run.reply("", [{ id: "call", name: "mcp__pi__t0_read", input: {} }]);
+      await run.call("call", "t0_read");
+      if (!run.closed) { run.reply("done"); run.result(); }
+    });
+    const messages = [user("read")];
+    const first = await runtime.stream(model, context(messages), options).result();
+    messages.push(first, result("call", "contents"));
+    await runtime.stream({ ...model, id: "opus" }, context(messages), options).result();
+    expect(runs).toHaveLength(2);
+    expect(runs[0]!.models).toEqual([]);
+    expect(runs[1]!.options.model).toBe("opus");
+  });
+
   it("restarts with current tool and prompt definitions when the loadout changes", async () => {
     const { runtime, runs } = setup((run) => { run.reply("answer"); run.result(); });
     const first = user("one");

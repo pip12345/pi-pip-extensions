@@ -15,6 +15,7 @@ interface Entry {
   queue: Promise<void>;
   session?: ClaudeSession;
   launch?: string;
+  model?: string;
   history: string[];
   waiting: string[];
   timer?: ReturnType<typeof setTimeout>;
@@ -57,6 +58,7 @@ export class ClaudeRuntime {
     entry.history = [];
     entry.waiting = [];
     entry.launch = undefined;
+    entry.model = undefined;
     await session?.stop();
   }
 
@@ -151,10 +153,17 @@ export class ClaudeRuntime {
       const originalPayload = plain(payload);
       const replacement = await options.onPayload?.(payload, model);
       if ((replacement !== undefined && !isDeepStrictEqual(plain(replacement), originalPayload)) || !isDeepStrictEqual(plain(payload), originalPayload)) throw new Error("Claude Agent does not support replacing SDK request payloads. Change the transcript or provider environment instead.");
-      const launch = JSON.stringify([path, this.cwd, launchOptions.env, system, model.id, thinking, effort, tools]);
+      // The model is not part of the launch key: a live session switches models with setModel, which
+      // keeps Claude's native context. A parked tool turn must finish on the model that started it.
+      const launch = JSON.stringify([path, this.cwd, launchOptions.env, system, thinking, effort, tools]);
       let tail = messages.slice(entry.history.length);
       let results: ToolResultMessage[] | undefined;
-      if (entry.session && entry.launch === launch && matches(messages, entry.history)) {
+      if (entry.session && entry.launch === launch && matches(messages, entry.history)
+        && (entry.model === model.id || !entry.waiting.length)) {
+        if (entry.model !== model.id) {
+          await entry.session.setModel(model.id, options.signal);
+          entry.model = model.id;
+        }
         if (entry.waiting.length) {
           const resultEnd = tail.findIndex((message) => message.role !== "toolResult");
           const resultMessages = tail.slice(0, resultEnd < 0 ? tail.length : resultEnd) as ToolResultMessage[];
@@ -176,6 +185,7 @@ export class ClaudeRuntime {
           options.signal?.throwIfAborted();
           entry.session = new ClaudeSession(sdk, launchOptions, bridge);
           entry.launch = launch;
+          entry.model = model.id;
           await bounded(entry.session.ready, options.signal);
         } catch (error) { await bridge.close(); throw error; }
         tail = messages;

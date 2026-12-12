@@ -109,6 +109,13 @@ export class ClaudeSession {
     }
   }
 
+  // Only between turns: a running turn keeps the model it started with.
+  async setModel(model: string, signal?: AbortSignal): Promise<void> {
+    if (this.ended || this.stopping) throw this.failure ?? new Error("Claude Code session has stopped.");
+    if (this.turn && !this.turn.finished) throw new Error("Claude Code is still finishing the previous turn.");
+    await bounded(this.query.setModel(model), signal);
+  }
+
   stop(): Promise<void> {
     if (!this.stopping) this.stopping = this.shutdown();
     return this.stopping;
