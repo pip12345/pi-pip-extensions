@@ -3,6 +3,7 @@ import { CLAUDE_AGENT_QUOTA_CHANNEL } from "../pip-common/index.ts";
 import { ClaudeRuntime } from "./src/runtime.ts";
 import { createClaudeProvider, PROVIDER_ID } from "./src/provider.ts";
 import { QuotaTracker } from "./src/quota.ts";
+import { restoreRecordedModel } from "./src/restore.ts";
 import { authenticated, baseOptions, executable, loadSDK, MINIMUM_VERSION, probeUsage } from "./src/sdk.ts";
 
 // Fills the footer before the first Claude reply. Rate-limit events update it after that.
@@ -31,9 +32,14 @@ export default function claudeAgent(pi: ExtensionAPI): void {
     startup = new AbortController();
     void refreshAtStartup(quota, cwd, startup.signal);
   };
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     cwd = ctx.cwd;
     runtime.setCwd(cwd);
+    try {
+      await restoreRecordedModel(pi, ctx);
+    } catch {
+      // Keep the model Pi picked. The user can still choose the Claude model with /model.
+    }
     refreshFor(ctx, ctx.model);
   });
   pi.on("model_select", (event, ctx) => refreshFor(ctx, event.model));
