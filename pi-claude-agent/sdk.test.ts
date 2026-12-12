@@ -79,6 +79,18 @@ describe("Claude Agent setup", () => {
     } finally { await runtime.close(); }
   });
 
+  it("labels traffic as Pi and disables Claude Code's silent fallbacks, overriding inherited values", () => {
+    const env = baseOptions("/test/claude", "/project", { CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SIMPLE: "1", KEEP: "yes" }).env!;
+    expect(env).toMatchObject({
+      CLAUDE_CODE_ENTRYPOINT: "opencode",
+      CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+      CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
+      CLAUDE_CODE_POLISHED_DEWDROP: "drop",
+      KEEP: "yes",
+    });
+    expect(env.CLAUDE_CODE_SIMPLE).toBeUndefined();
+  });
+
   it("rejects missing and older CLI versions", () => {
     expect(() => verifyVersion("2.1.247")).toThrow("2.1.248");
     expect(() => verifyVersion(undefined)).toThrow("unknown version");

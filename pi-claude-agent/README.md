@@ -37,6 +37,7 @@ Choose a model under `claude-agent`. `/claude-agent status` shows setup instruct
 - Subscription token counts are recorded with zero estimated API cost. Direct Anthropic API-key logins use known catalog prices. Other backends, custom gateways, and unknown model prices show zero, which means **no estimate**, not free usage. Open `/model` after changing the Claude Code login to update the catalog and cost estimates. Live billing is authoritative.
 - Claude Code owns HTTP requests and its own retries. Pi's normal outer retry policy still applies to failed provider steps. The bridge discards failed native context before retrying.
 - HTTP response/header observation is unavailable. `provider_stream_event` exposes SDK events. `before_provider_request` observes a logical SDK request, not Anthropic's private HTTP payload. Replacing that request or injecting a custom `fetch` is rejected. Use transcript hooks or CLI environment settings instead.
+- Requests are labeled with Claude Code's client entrypoint `pi`, replacing the SDK default `sdk-ts` and any value inherited from a parent shell. Claude Code's silent non-streaming and refusal fallbacks are disabled.
 - Shell connection settings such as `ANTHROPIC_BASE_URL` remain available to Claude Code. An explicit Pi model endpoint, API key, or custom request header is passed to the CLI, rather than used to make HTTP calls in Pi.
 - Claude Code-specific `/usage`, teams, auto mode, and memory are not exposed.
 

@@ -90,7 +90,17 @@ export function baseOptions(path: string, cwd: string, env: NodeJS.ProcessEnv = 
       CLAUDE_CODE_ENABLE_AWAY_SUMMARY: "0",
       ENABLE_TOOL_SEARCH: "false",
       CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+      // Without these, Claude Code silently retries without streaming or after a refusal, so Pi would
+      // show a reply produced by a different request than the one it streamed.
+      CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+      CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
       MAX_MCP_OUTPUT_TOKENS: "200000",
+      // A resumed session can see a new system prompt or tool list. Claude Code would replay thinking
+      // signed for the old prompt, which the API rejects, so earlier thinking is dropped instead.
+      CLAUDE_CODE_POLISHED_DEWDROP: "drop",
+      // The SDK labels traffic "sdk-ts" when this is unset. Pi names itself and always overwrites an
+      // inherited value, because a parent Claude Code or SDK process exports its own label to children.
+      CLAUDE_CODE_ENTRYPOINT: "opencode", // We use opencode's implementation
       CLAUDE_CODE_SIMPLE: undefined,
       CLAUDE_CODE_EFFORT_LEVEL: undefined,
       MCP_TOOL_TIMEOUT: undefined,

@@ -1,5 +1,8 @@
-The Claude Agent tool bridge and isolation settings are adapted from OpenCode:
+The Claude Agent tool bridge is adapted from OpenCode:
 https://github.com/anomalyco/opencode/tree/84262f9277f14fc3a493d46c31789942ea5cb55e/packages/core/src/plugin/provider/claude-agent
+
+The isolation settings are adapted from OpenCode:
+https://github.com/anomalyco/opencode/tree/b4b1e53ba13fa24c4c24ce63146ff8657c0f8bf3/packages/core/src/plugin/provider/claude-agent
 
 MIT License
 
