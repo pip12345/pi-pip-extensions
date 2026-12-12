@@ -1,18 +1,5 @@
-import { readFileSync } from "node:fs";
-import { type Entry, type FileEntry, type Header } from "./types.ts";
-import { clone, entryMap } from "./tree.ts";
-
-export function isEntry(value: FileEntry): value is Entry {
-  return value.type !== "session";
-}
-
-export function parseSessionFile(path: string): { header: Header; entries: Entry[]; raw: FileEntry[] } {
-  const lines = readFileSync(path, "utf8").split("\n").filter((line) => line.trim());
-  const raw = lines.map((line) => JSON.parse(line)) as FileEntry[];
-  const header = raw.find((entry) => entry.type === "session") as Header | undefined;
-  if (!header) throw new Error("Session file has no header");
-  return { header: clone(header), entries: raw.filter(isEntry).map(clone), raw };
-}
+import { type Entry, type Header } from "./types.ts";
+import { entryMap } from "./tree.ts";
 
 export function validateDraft(header: Header, entries: Entry[]): string[] {
   const errors: string[] = [];

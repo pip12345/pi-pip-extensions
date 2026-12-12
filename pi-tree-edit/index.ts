@@ -1,8 +1,8 @@
 import { basename } from "node:path";
-import { backupSessionFile, boxLines, clampSelectedIndex, cleanupBackups, ensurePipSubdir, hasTuiCustom, makeEffectiveLeafLast, PipCustomComponent, selectionOffset, setSessionHeaderLeaf, stripAnsi, truncateToWidth, visibleWidth, writeSessionRecordsAtomic } from "../pip-common/index.ts";
+import { boxLines, clampSelectedIndex, ensurePipSubdir, hasTuiCustom, makeEffectiveLeafLast, PipCustomComponent, readSessionSnapshot, rewriteSession, selectionOffset, SessionChangedError, setSessionHeaderLeaf, stripAnsi, truncateToWidth, visibleWidth, type SessionSnapshot } from "../pip-common/index.ts";
 import { HELP_ITEMS, type Ctx, type Entry, type ExitResult, type ExtensionAPI, type FilterMode, type Theme, type TreeRow } from "./types.ts";
 import { DraftSession } from "./draft.ts";
-import { parseSessionFile, validateDraft } from "./session.ts";
+import { validateDraft } from "./session.ts";
 import { buildLabels, childrenMap, clone, compactLine, contextPercentByEntry, entryKind, entryMap, entryText, expandSummaryRows, isNormalMessageEntry, isSummaryEntry, rowKey, summarySourceIds, textFromContent, visibleRows } from "./tree.ts";
 
 function wrapHelp(items: string[], width: number, theme: Theme): string[] {
@@ -456,7 +456,7 @@ class TreeEditComponent extends PipCustomComponent<ExitResult> {
 
 export const __test = { TreeEditComponent };
 
-async function saveDraft(sessionFile: string, draft: DraftSession, ctx: Ctx): Promise<void> {
+async function saveDraft(snapshot: SessionSnapshot, draft: DraftSession, ctx: Ctx): Promise<void> {
   draft.cleanupLabels();
   const errors = validateDraft(draft.header, draft.entries);
   if (errors.length) throw new Error(`Draft validation failed:\n${errors.slice(0, 10).join("\n")}`);
@@ -465,13 +465,10 @@ async function saveDraft(sessionFile: string, draft: DraftSession, ctx: Ctx): Pr
   const header = clone(draft.header);
   setSessionHeaderLeaf(header, draft.targetLeafId);
   const records = makeEffectiveLeafLast([header, ...draft.entries], draft.targetLeafId);
-  const backupDir = ensurePipSubdir("backup", "tree-edit");
-  const backup = backupSessionFile(sessionFile, "tree-edit", { backupDir });
-  writeSessionRecordsAtomic(sessionFile, records);
-  cleanupBackups(backupDir);
-
-  await ctx.switchSession(sessionFile, {
-    withSession: async (nextCtx: Ctx) => {
+  await rewriteSession(ctx, snapshot, records, {
+    reason: "tree-edit",
+    backupDir: ensurePipSubdir("backup", "tree-edit"),
+    withSession: async (nextCtx: Ctx, backup: string) => {
       if (draft.targetLeafId) {
         try { await nextCtx.navigateTree(draft.targetLeafId, { summarize: false }); } catch {}
       }
@@ -496,8 +493,9 @@ export default function (pi: ExtensionAPI) {
         return;
       }
 
-      const parsed = parseSessionFile(sessionFile);
-      const draft = new DraftSession(parsed.header, parsed.entries, ctx.sessionManager.getLeafId?.() ?? null);
+      const snapshot = readSessionSnapshot(sessionFile, ctx.sessionManager.getLeafId?.() ?? null);
+      // The draft edits its header and entries in place. Clone them so the snapshot keeps what was read.
+      const draft = new DraftSession(clone(snapshot.file.header) as any, snapshot.file.entries.map((entry) => clone(entry) as any), snapshot.leafId);
 
       while (true) {
         const result = await (ctx.ui.custom as any)((tui: any, theme: Theme, _kb: any, done: (result?: ExitResult) => void) => new TreeEditComponent(draft, ctx, tui, theme, done), {
@@ -526,7 +524,12 @@ export default function (pi: ExtensionAPI) {
         if (choice === "Cancel" || !choice) continue;
         if (choice === "Quit without saving") return;
         if (choice === "Save and quit") {
-          await saveDraft(sessionFile, draft, ctx);
+          try {
+            await saveDraft(snapshot, draft, ctx);
+          } catch (error) {
+            if (!(error instanceof SessionChangedError)) throw error;
+            ctx.ui.notify("tree-edit: the session changed while the editor was open, for example by a new turn. Nothing was saved.", "warning");
+          }
           return;
         }
       }
