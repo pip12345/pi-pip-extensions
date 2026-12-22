@@ -50,7 +50,7 @@ Pi reads the top-level `pi.extensions` manifest. `pip-common` loads first for sh
 
 This collection includes:
 
-- [`pi-claude-agent`](pi-claude-agent/README.md) - Claude Agent SDK provider with Pi-owned tools and permissions. Subscription use requires applicable Anthropic approval.
+- [`pi-claude-agent`](pi-claude-agent/README.md) - Claude Agent SDK provider with Pi-owned tools and permissions.
 - `pi-context` - interactive context usage and prompt inspector
 - `pi-codex` - 1.05M context and session-scoped `/fast` for supported OpenAI and Codex models, plus explicit-path Codex image generation/editing
 - `pi-secrets-guard` - Secrets Guard: blocks common secret paths and project `.secretignore` rules; legacy `.gitignore` blocking is optional

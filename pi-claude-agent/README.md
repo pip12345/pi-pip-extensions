@@ -26,8 +26,6 @@ Restart Pi or run `/reload`, then:
 
 Choose a model under `claude-agent`. `/claude-agent status` shows setup instructions. Pi's normal model-catalog refresh discovers models, context windows, and effort levels from Claude Code. Models stay hidden when Claude Code is missing or reports no configured authentication, even if a catalog was cached previously. Authentication is checked through `claude auth status` when Pi resolves the provider, not through a background polling loop. The extension does not read saved credentials or add a subscription OAuth flow to Pi's `/login`.
 
-**Subscription permission:** OpenCode's integration author reports Anthropic approval for OpenCode. That does not establish approval for Pi. Anthropic's [SDK policy](https://platform.claude.com/docs/en/agent-sdk/overview) requires prior approval for third-party products offering Claude subscription login or rate limits. Use an authorized authentication method. This extension makes no claim of Anthropic approval.
-
 ## Behavior and limits
 
 - Claude receives Claude Code's base prompt plus Pi's current instructions, without Pi's opening identity line. Claude Code's own tools, project settings, hooks, skills, memory, and automatic compaction are disabled.
